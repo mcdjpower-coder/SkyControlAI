@@ -11,12 +11,15 @@ internal sealed class RadioPanel : UserControl
     private readonly Button lightsOn = new() { Text = "Einschalten", AutoSize = true, Enabled = false };
     private readonly Button lightsOff = new() { Text = "Ausschalten", AutoSize = true, Enabled = false };
     private bool hadRadio;
+    private readonly Button[] auxiliaryLights = new Button[Simulator.AuxiliaryLights.Length];
+    private Func<bool>? awaitingConfirmation;
+    private DateTimeOffset confirmationDeadline;
 
     public RadioPanel(Simulator simulator)
     {
         this.simulator = simulator;
         radios = [NewRow(1), NewRow(2)];
-        var grid = DeskTable.Page(52, 30, 55, 55, 42, 38, 50, -1);
+        var grid = DeskTable.Page(52, 30, 55, 55, 42, 38, 50, 50, -1);
         grid.Controls.Add(DeskTheme.Label("Funkgeräte", 24, true), 0, 0);
         var captions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         foreach (var item in new[] { ("Gerät", 65), ("Aktiv", 98), ("Standby", 98), ("Kanal setzen", 150) })
@@ -44,17 +47,40 @@ internal sealed class RadioPanel : UserControl
                     status.Text = "Gültigen COM-Kanal eingeben, zum Beispiel 121.805.";
                     return;
                 }
-                Send(() => simulator.SetStandby(radio.Number, hz));
+                Send(() => simulator.SetStandby(radio.Number, hz), () => CurrentRadio(radio.Number)?.StandbyHz == hz);
             };
-            radio.Swap.Click += (_, _) => Send(() => simulator.SwapRadio(radio.Number));
+            radio.Swap.Click += (_, _) =>
+            {
+                if (CurrentRadio(radio.Number) is not { } before) return;
+                Send(() => simulator.SwapRadio(radio.Number),
+                    () => CurrentRadio(radio.Number) is { } after &&
+                        after.ActiveHz == before.StandbyHz && after.StandbyHz == before.ActiveHz);
+            };
         }
         grid.Controls.Add(status, 0, 4);
         grid.Controls.Add(DeskTheme.Label("Copilot · Cockpitaufgaben", 15, true), 0, 5);
         var tasks = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         tasks.Controls.AddRange([lightState, lightsOn, lightsOff]);
         grid.Controls.Add(tasks, 0, 6);
-        lightsOn.Click += (_, _) => Send(() => simulator.SetLandingLights(true));
-        lightsOff.Click += (_, _) => Send(() => simulator.SetLandingLights(false));
+        lightsOn.Click += (_, _) => Send(() => simulator.SetLandingLights(true), () => simulator.Radios?.LandingLights == true);
+        lightsOff.Click += (_, _) => Send(() => simulator.SetLandingLights(false), () => simulator.Radios?.LandingLights == false);
+
+        var auxiliary = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, AutoScroll = true };
+        for (int light = 0; light < auxiliaryLights.Length; light++)
+        {
+            int index = light;
+            var item = Simulator.AuxiliaryLights[index];
+            var button = new Button { Text = item.Label + " · —", AutoSize = true, Enabled = false };
+            button.Click += (_, _) =>
+            {
+                if (simulator.LightStates[index] is not { } current) return;
+                bool target = !current;
+                Send(() => simulator.SetAuxiliaryLight(index, target), () => simulator.LightStates[index] == target);
+            };
+            auxiliaryLights[index] = button;
+            auxiliary.Controls.Add(button);
+        }
+        grid.Controls.Add(auxiliary, 0, 7);
         Controls.Add(grid);
         DeskTheme.StyleFields(grid);
     }
@@ -72,9 +98,18 @@ internal sealed class RadioPanel : UserControl
             new Button { Text = "Tauschen", AutoSize = true, Enabled = false, AccessibleName = $"COM{number} tauschen" }, number);
     }
 
-    private void Send(Action command)
+    private RadioPair? CurrentRadio(int radio) => radio == 1 ? simulator.Radios?.Com1 : simulator.Radios?.Com2;
+
+    private void Send(Action command, Func<bool> confirmed)
     {
-        try { command(); status.Text = "Befehl gesendet · der angezeigte Istwert kommt aus MSFS."; }
+        if (awaitingConfirmation is not null) return;
+        try
+        {
+            command();
+            awaitingConfirmation = confirmed;
+            confirmationDeadline = DateTimeOffset.UtcNow.AddSeconds(3);
+            status.Text = "Befehl gesendet · warte auf MSFS-Rückmeldung.";
+        }
         catch (Exception error) when (error is InvalidOperationException or COMException)
         {
             status.Text = error.Message;
@@ -94,6 +129,21 @@ internal sealed class RadioPanel : UserControl
         lightState.Text = lights switch { true => "Landescheinwerfer · EIN", false => "Landescheinwerfer · AUS", _ => "Landescheinwerfer · Status unbekannt" };
         lightsOn.Enabled = lights == false;
         lightsOff.Enabled = lights == true;
+        for (int light = 0; light < auxiliaryLights.Length; light++)
+        {
+            bool? current = simulator.LightStates[light];
+            var button = auxiliaryLights[light];
+            button.Enabled = current.HasValue;
+            button.Text = Simulator.AuxiliaryLights[light].Label + (current switch { true => " · EIN", false => " · AUS", _ => " · —" });
+        }
+
+        if (awaitingConfirmation is not { } confirmed) return;
+        if (confirmed())
+            status.Text = "Stellung von MSFS bestätigt.";
+        else if (DateTimeOffset.UtcNow >= confirmationDeadline)
+            status.Text = "MSFS hat die gewünschte Stellung nicht bestätigt.";
+        else return;
+        awaitingConfirmation = null;
     }
 
     private static void Set(Row row, RadioPair? pair)

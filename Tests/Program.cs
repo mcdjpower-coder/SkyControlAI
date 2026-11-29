@@ -85,6 +85,7 @@ Check(copilot.CopilotTransmission(CopilotAction.IfrClearance) is null &&
     copilot.Receive(copilot.CopilotTransmission(CopilotAction.VfrDeparture)!).Message.Contains("direction"),
     "Copilot uses the VFR departure flow");
 
+CrewTests.Run();
 var directory = new AirportDirectory(Path.Combine(Directory.GetCurrentDirectory(), "Data"));
 var berlin = directory.Find("EDDB")!;
 var frankfurt = directory.Find("EDDF")!;
@@ -98,15 +99,18 @@ AircraftPosition Sample(double lat, double lon, bool grounded, double speed, dou
 var flight = new RadioSession(directory);
 flight.SetPlan(manual, FlightRules.Ifr);
 flight.UpdateAircraft(Sample(berlin!.Latitude, berlin.Longitude, true, 0));
+Check(flight.TakeSurfaceNotice()?.Controller == "EDDB Delivery" && flight.TakeSurfaceNotice() is null, "Delivery initiates contact once");
 Check(!flight.OperationalActions.Contains(CopilotAction.Pushback), "Ground operations wait for IFR readback");
 flight.Receive("request IFR clearance");
 flight.Receive("cleared to EDDF as filed");
+Check(flight.TakeSurfaceNotice()?.Controller == "EDDB Ground" && flight.TakeSurfaceNotice() is null, "Ground prompts after readback once");
 Check(flight.OperationalActions.Contains(CopilotAction.Pushback) && flight.Receive("request pushback").Message.Contains("approved"),
     "Parked aircraft can request pushback after readback");
 Check(!flight.OperationalActions.Contains(CopilotAction.Takeoff), "Takeoff unavailable before holding short");
 flight.Receive("request taxi");
 flight.UpdateAircraft(Sample(east.Latitude, east.Longitude, true, 3, wind: 250));
 Check(flight.Situation.SuggestedRunway?.Designator == east.Designator, "Taxi runway remains assigned after wind shift");
+Check(flight.TakeSurfaceNotice()?.Message.Contains("hold short runway") == true && flight.TakeSurfaceNotice() is null, "Ground calls hold short once after taxi instructions");
 flight.Receive("holding short");
 Check(flight.Receive("ready for departure, runway clear").Message.Contains("cleared for takeoff"), "Hold-short and clear-runway report unlock takeoff");
 flight.UpdateAircraft(Sample(berlin.Latitude - 0.12, berlin.Longitude, false, 240, altitude: 12000));
@@ -115,10 +119,12 @@ Check(flight.OperationalActions.Contains(CopilotAction.DepartureContact) &&
 flight.UpdateAircraft(Sample(frankfurt!.Latitude + 0.03, frankfurt.Longitude, false, 135, altitude: 2100));
 Check(flight.Situation.Stage == FlightStage.Arrival && flight.OperationalActions.Contains(CopilotAction.Approach), "Arrival phase uses position and air state");
 flight.Receive("request approach");
+Check(flight.TakeAirborneNotice() is { Controller: "EDDF Tower" } notice && notice.Message.Contains("report final") && flight.TakeAirborneNotice() is null, "Tower prompts for final without granting landing clearance");
 Check(flight.Receive("final, runway in sight").Message.Contains("cleared to land"), "Landing requires an approach and runway-in-sight report");
 flight.UpdateAircraft(Sample(frankfurt.Latitude, frankfurt.Longitude, true, 15));
 Check(flight.Situation.Stage == FlightStage.Arrived &&
     flight.OperationalActions.Contains(CopilotAction.RunwayVacated), "Arrival ground contact makes runway-vacated call available");
+Check(flight.TakeSurfaceNotice()?.Message.Contains("Report runway vacated") == true && flight.TakeSurfaceNotice() is null, "Tower prompts to vacate after touchdown once");
 flight.UpdateAircraft(null);
 Check(!flight.OperationalActions.Any(), "Simulator disconnect hides operational calls");
 

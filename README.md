@@ -40,3 +40,25 @@ Das lokale Kernsystem bleibt kostenlos. Konkurrenzprodukte dienen zur Recherche
 von Arbeitsabläufen. Texte, Gestaltung und Implementierung bleiben eigenständig.
 Für Funkqualität zählen Aussprache, Timing, richtige Funkstelle und passende
 Freigaben. Modell und Funkfilter lassen sich im Menü vergleichen.
+
+## Kabine und Crew
+Die Seite **Kabine und Crew** startet das Boarding (nur im Stand am Abflughafen mit geladenem Flugplan)
+und lässt Purserin und Erster Offizier selbstständig ansagen: Türen, Begrüßung, Sicherheit, Start,
+Reiseflug mit Restdistanz und Flugzeit, Anflug, Callouts bei 10 000, 1 000 und 500 Fuß sowie die Ankunft.
+Sprache (Deutsch oder English), Passagierzahl und Boarding-Dauer sind einstellbar. Die Ansagen nutzen die
+vorhandenen lokalen Stimmen und die Ausgabe unter Audio und PTT. Die Logik liegt in `Core/CabinCrew.cs` und ist getestet.
+V1, Rotate und Positive Rate fehlen noch, weil dafür weitere SimConnect-Daten nötig sind.
+Das Aussehen der Oberfläche (Neon-Cockpit-Gestaltung) ist in `DeskTheme.cs`, `CockpitGraphics.cs` und `HoloControls.cs` gebündelt.
+
+## Aktuelle Vorschau
+
+Unter **Einstellungen** lassen sich Kabinencrew, Ansagensprache und automatischer
+Streckenfunk einstellen. Auf der Flugkarte zoomt das Mausrad und die linke
+Maustaste verschiebt die Ansicht. Der simulierte Lotse gibt auch ohne
+eingehenden Funkspruch phasenabhängige Hinweise. COM1, COM2 und ausgewählte
+Außenlichter zeigen die Rückmeldung aus dem Simulator.
+
+Für die vollständige Testsuite werden die lokalen Dateien
+`Data/airports.csv` und `Data/runways.csv` benötigt. Für die Karte kommen die
+Natural-Earth-GeoJSON-Dateien in denselben Ordner. Modelle, Kartendaten,
+SimConnect.dll, Build-Ausgaben und lokale Profile werden separat bereitgestellt.

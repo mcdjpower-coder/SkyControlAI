@@ -12,3 +12,6 @@ ptt-settings.json
 preferences.json
 .env
 .env.*
+/Vorschau/
+/Vorschau-Cockpit/
+/Vorschau-Funk/

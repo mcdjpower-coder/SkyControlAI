@@ -7,6 +7,16 @@ internal sealed class Simulator : IDisposable
     private DateTimeOffset retryAfter, lastData;
     private bool confirmed;
 
+    public static readonly (string Label, string Variable, string On, string Off)[] AuxiliaryLights =
+    [
+        ("Navigation", "LIGHT NAV", "NAV_LIGHTS_ON", "NAV_LIGHTS_OFF"),
+        ("Beacon", "LIGHT BEACON", "BEACON_LIGHTS_ON", "BEACON_LIGHTS_OFF"),
+        ("Rolllicht", "LIGHT TAXI", "TAXI_LIGHTS_ON", "TAXI_LIGHTS_OFF"),
+        ("Strobes", "LIGHT STROBE", "STROBES_ON", "STROBES_OFF")
+    ];
+
+    public bool?[] LightStates { get; } = new bool?[AuxiliaryLights.Length];
+
     public AircraftRadios? Radios { get; private set; }
     public AircraftPosition? Position { get; private set; }
     public string Status { get; private set; } = "SimConnect wird geprüft";
@@ -62,12 +72,24 @@ internal sealed class Simulator : IDisposable
                     Verify(MapEvent(connection, 12, "COM2_STBY_RADIO_SET_HZ"));
                     Verify(MapEvent(connection, 13, "COM2_RADIO_SWAP"));
                     Verify(MapEvent(connection, 14, "LANDING_LIGHTS_SET"));
+                    if (RegisterAuxiliaryLights())
+                        Request(connection, 3, 3, 0, 4, 0, 0, 0, 0);
                     Status = "SimConnect verbunden · warte auf Flugdaten";
                 }
                 if (id == 8 && size >= AircraftPosition.PacketSize && size <= 4096)
                 {
                     var packet = new byte[size];
                     Marshal.Copy(data, packet, 0, packet.Length);
+                    if (System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.AsSpan(12)) == 3 &&
+                        System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.AsSpan(20)) == 3 &&
+                        size == 40 + LightStates.Length * sizeof(double))
+                    {
+                        for (int light = 0; light < LightStates.Length; light++)
+                        {
+                            double value = System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(packet.AsSpan(40 + 8 * light));
+                            LightStates[light] = value is 0 or 1 ? value == 1 : null;
+                        }
+                    }
                     if (AircraftRadios.Decode(packet) is { } radios) Radios = radios;
                     if (AircraftPosition.FromSimConnect(packet) is { } position)
                     {
@@ -93,6 +115,26 @@ internal sealed class Simulator : IDisposable
     private static void Verify(int result)
     {
         if (result < 0) throw new COMException($"SimConnect HRESULT 0x{result:X8}", result);
+    }
+
+    private bool RegisterAuxiliaryLights()
+    {
+        for (int light = 0; light < AuxiliaryLights.Length; light++)
+        {
+            var item = AuxiliaryLights[light];
+            uint id = (uint)(20 + 2 * light);
+            if (AddDefinition(connection, 3, item.Variable, "bool", 4, 0, uint.MaxValue) < 0 ||
+                MapEvent(connection, id, item.On) < 0 || MapEvent(connection, id + 1, item.Off) < 0)
+                return false;
+        }
+        return true;
+    }
+
+    public void SetAuxiliaryLight(int index, bool enabled)
+    {
+        if (connection == IntPtr.Zero || LightStates[index] is null)
+            throw new InvalidOperationException("Kein Lichtstatus aus MSFS verfügbar.");
+        SendCockpitEvent((uint)(20 + 2 * index + (enabled ? 0 : 1)), 0);
     }
 
     public void SetStandby(int radio, uint hz) => SendRadio(radio, swap: false, hz);
@@ -135,6 +177,7 @@ internal sealed class Simulator : IDisposable
         confirmed = false;
         Position = null;
         Radios = null;
+        Array.Clear(LightStates);
         retryAfter = DateTimeOffset.UtcNow.AddSeconds(5);
         Status = status;
     }

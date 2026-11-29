@@ -23,6 +23,7 @@ internal sealed class FlightDesk : Form
     private readonly AirportDesk airportDesk;
     private readonly LogbookDesk logbook;
     private readonly TourDesk tours;
+    private readonly CrewDesk crewDesk;
     private readonly PreferencesStore preferences = new(GetSettingsPath());
     private readonly TextBox profileAlias = new() { Width = 255, AccessibleName = "Gespeicherter SimBrief-Name" };
     private readonly Label profileStatus = new() { AutoSize = true };
@@ -47,7 +48,7 @@ internal sealed class FlightDesk : Form
         Text = "SkyControl AI";
         MinimumSize = new Size(875, 570);
         ClientSize = new Size(1040, 690);
-        Font = new Font("Segoe UI", 11);
+        Font = DeskTheme.Ui(11);
         BackColor = DeskTheme.Canvas;
         ForeColor = DeskTheme.Text;
 
@@ -61,7 +62,7 @@ internal sealed class FlightDesk : Form
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var navigation = new FlowLayoutPanel {
+        var navigation = new HoloRail {
             Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(9, 16, 8, 10),
             BackColor = DeskTheme.Rail, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true
         };
@@ -78,7 +79,7 @@ internal sealed class FlightDesk : Form
         status.Margin = new Padding(0, 2, 20, 0);
         position.Margin = new Padding(0, 2, 0, 0);
         telemetry.Controls.AddRange([status, position]);
-        var strip = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = DeskTheme.Surface, Padding = new Padding(0, 6, 10, 6) };
+        var strip = new HoloStrip { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = DeskTheme.Surface, Padding = new Padding(0, 6, 10, 6) };
         var compactButton = new Button { Text = "Kompaktfunk", Dock = DockStyle.Right, Width = 132 };
         var drawerButton = new Button { Text = "Bedienfeld", Dock = DockStyle.Right, Width = 112 };
         DeskTheme.Button(compactButton);
@@ -93,26 +94,63 @@ internal sealed class FlightDesk : Form
         var planPage = Stack();
         var audioPage = Stack();
         var profilePage = Stack();
+        var settingsPage = Stack();
         radioPanel = new RadioPanel(simulator) { Dock = DockStyle.Fill };
         var voicePage = new VoiceDesk(preferences, radio.PreviewVoiceAsync) { Dock = DockStyle.Fill };
         tours = new TourDesk(radio.SpeakTourAsync) { Dock = DockStyle.Fill };
+        crewDesk = new CrewDesk(airports, radio.SpeakCrewAsync) { Dock = DockStyle.Fill };
+        crewDesk.ApplySettings(preferences.Current);
+        settingsPage.Controls.Add(Caption("Einstellungen", 24));
+        var settingsError = Caption("", 10);
+        var crewSwitch = new CheckBox { Text = "Kabinencrew aktiv", Checked = preferences.Current.CrewEnabled, AutoSize = true };
+        var crewLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160, AccessibleName = "Sprache der Crew-Ansagen" };
+        crewLanguage.Items.AddRange(["Deutsch", "English"]);
+        crewLanguage.SelectedIndex = preferences.Current.CrewEnglish ? 1 : 0;
+        var autoCopilot = new CheckBox { Text = "Copilot übernimmt Streckenfunk", Checked = preferences.Current.AutoCopilot, AutoSize = true };
+        settingsPage.Controls.Add(Caption("Kabine und Crew", 14));
+        settingsPage.Controls.Add(crewSwitch);
+        settingsPage.Controls.Add(Row("Ansagensprache", crewLanguage));
+        settingsPage.Controls.Add(Caption("Copilot", 14));
+        settingsPage.Controls.Add(autoCopilot);
+        settingsPage.Controls.Add(Caption("Automatisch: Erstkontakt, Sinkfluganfrage und Approach-Meldung.", 10));
+        settingsPage.Controls.Add(Caption("Weitere Einstellungen", 14));
+        foreach (var (label, target) in new[] { ("Audio und PTT", (Control)audioPage), ("Stimmen", (Control)voicePage),
+            ("SimBrief", (Control)profilePage), ("Funkgeräte und Cockpit", (Control)radioPanel) })
+        {
+            var shortcut = new Button { Text = label, AutoSize = true };
+            DeskTheme.Button(shortcut);
+            shortcut.Click += (_, _) => ShowPage(target);
+            settingsPage.Controls.Add(shortcut);
+        }
+        settingsPage.Controls.Add(settingsError);
+        void SaveSettings()
+        {
+            bool saved = preferences.Update(current => current with {
+                CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked
+            });
+            settingsError.Text = preferences.Error ?? "";
+            if (saved) crewDesk.ApplySettings(preferences.Current);
+        }
+        crewSwitch.CheckedChanged += (_, _) => SaveSettings();
+        crewLanguage.SelectedIndexChanged += (_, _) => SaveSettings();
+        autoCopilot.CheckedChanged += (_, _) => SaveSettings();
         airportDesk = new AirportDesk(airports, lifetime.Token) { Dock = DockStyle.Fill };
         logbook = new LogbookDesk(Path.Combine(Path.GetDirectoryName(GetSettingsPath())!, "flights.jsonl")) { Dock = DockStyle.Fill };
         overview = new FlightBoard(airports, () => ShowPage(planPage), () => ShowPage(radio)) { Dock = DockStyle.Fill };
-        pages.Controls.AddRange([overview, radio, radioPanel, planPage, airportDesk, tours, logbook, audioPage, voicePage, profilePage]);
+        pages.Controls.AddRange([overview, radio, crewDesk, radioPanel, planPage, airportDesk, tours, logbook, audioPage, voicePage, profilePage, settingsPage]);
         shell.Controls.Add(pages, 1, 1);
         Controls.Add(shell);
 
-        var screens = new[] { (Title: "Flugübersicht", Page: (Control)overview), (Title: "Funkzentrale", Page: (Control)radio), (Title: "Funkgeräte", Page: (Control)radioPanel),
+        var screens = new[] { (Title: "Flugübersicht", Page: (Control)overview), (Title: "Funkzentrale", Page: (Control)radio), (Title: "Funkgeräte", Page: (Control)radioPanel), (Title: "Kabine und Crew", Page: (Control)crewDesk),
             (Title: "Flugplanung", Page: (Control)planPage), (Title: "Flughäfen", Page: (Control)airportDesk),
-            (Title: "Rundflüge", Page: (Control)tours), (Title: "Logbuch", Page: (Control)logbook), (Title: "Audio und PTT", Page: (Control)audioPage),
+            (Title: "Rundflüge", Page: (Control)tours), (Title: "Logbuch", Page: (Control)logbook), (Title: "Einstellungen", Page: (Control)settingsPage), (Title: "Audio und PTT", Page: (Control)audioPage),
             (Title: "Stimmen", Page: (Control)voicePage), (Title: "SimBrief", Page: (Control)profilePage) };
 
         foreach (var screen in screens)
         {
-            if (screen.Page == overview || screen.Page == audioPage)
+            if (screen.Page == overview || screen.Page == settingsPage)
             {
-                var group = DeskTheme.Label(screen.Page == overview ? "Flugbetrieb" : "Einstellungen", 9, false, Color.FromArgb(165, 182, 191));
+                var group = DeskTheme.Label(screen.Page == overview ? "Flugbetrieb" : "Einstellungen", 9, false, DeskTheme.Muted);
                 group.Margin = new Padding(10, 12, 0, 6);
                 navigation.Controls.Add(group);
             }
@@ -120,7 +158,7 @@ internal sealed class FlightDesk : Form
             {
                 "Flugübersicht" => "\uE774", "Funkzentrale" => "\uE95B", "Funkgeräte" => "\uE701", "Flugplanung" => "\uE8F1",
                 "Flughäfen" => "\uE709", "Rundflüge" => "\uE128", "Logbuch" => "\uE7BC",
-                "Audio und PTT" => "\uE7F5", "Stimmen" => "\uE767", _ => "\uE713"
+                "Audio und PTT" => "\uE7F5", "Stimmen" => "\uE767", "Kabine und Crew" => "\uE716", _ => "\uE713"
             };
             var item = new NavigationButton(glyph) {
                 Text = screen.Title, TextAlign = ContentAlignment.MiddleLeft, Width = 174, Height = 36, Margin = new Padding(0, 0, 0, 4)
@@ -307,10 +345,17 @@ internal sealed class FlightDesk : Form
         arrivalRunway.Text = plan.ArrivalRunway ?? "";
         var flightRules = rules.SelectedIndex == 1 ? FlightRules.Vfr : FlightRules.Ifr;
         radio.SetPlan(plan, flightRules);
+        crewDesk.SetPlan(plan);
         overview.SetPlan(plan, flightRules);
         airportDesk.SetAirport(plan.Departure);
         logbook.SetPlan(plan, flightRules);
         planStatus.Text = $"{plan.Callsign} · {plan.Departure} → {plan.Arrival}";
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DeskTheme.DarkTitleBar(Handle);
     }
 
     private void RefreshSimulator()
@@ -323,6 +368,7 @@ internal sealed class FlightDesk : Form
         overview.UpdateAircraft(simulator.Position);
         logbook.UpdateAircraft(simulator.Position);
         tours.UpdateAircraft(simulator.Position);
+        crewDesk.UpdateAircraft(simulator.Position, radio.FlightState);
         status.Text = simulator.Status;
         position.Text = simulator.Position is { } p
             ? $"{p.AltitudeFeet:F0} ft · {p.Motion?.GroundSpeedKt:F0} kt · HDG {p.Motion?.HeadingTrue:000}°"
@@ -384,7 +430,7 @@ internal sealed class FlightDesk : Form
     };
 
     private static Label Caption(string text, float size) => new() {
-        AutoSize = true, Text = text, Font = new Font("Segoe UI", size), Margin = new Padding(3, 10, 3, 4)
+        AutoSize = true, Text = text, Font = DeskTheme.Ui(size), Margin = new Padding(3, 10, 3, 4)
     };
 
     private static FlowLayoutPanel Row(params object[] items)

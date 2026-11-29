@@ -15,6 +15,8 @@ public sealed class RadioSession
     public bool Airborne => latest?.Motion is { OnGround: false };
     public CopilotAction? NextAirborneCall => operations.NextAirborneCall;
     public RadioReply? TakeAirborneNotice() => plan is null ? null : operations.TakeNotice(plan);
+    public RadioReply? TakeSurfaceNotice() =>
+        plan is null ? null : operations.TakeSurfaceNotice(plan, rules, Phase, DepartureAuthorized);
     public RadioSession(AirportDirectory? airports = null) => operations = new FlightOperations(airports);
     public FlightSituation Situation => operations.Situation;
     public IEnumerable<CopilotAction> OperationalActions => operations.Available(DepartureAuthorized);

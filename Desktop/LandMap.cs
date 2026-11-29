@@ -8,8 +8,8 @@ internal static class LandMap
 
     public static void Draw(Graphics graphics, Func<double, double, PointF> projection, double reference)
     {
-        using var land = new SolidBrush(Color.FromArgb(32, 48, 67));
-        using var coast = new Pen(Color.FromArgb(73, 103, 130));
+        using var land = new SolidBrush(Color.FromArgb(8, 32, 56));
+        using var coast = new Pen(Color.FromArgb(0, 168, 196));
         foreach (var ring in coastline.Value)
         {
             double anchor = Wrap(ring[0].Lon - reference);
@@ -22,7 +22,7 @@ internal static class LandMap
                 graphics.DrawPolygon(coast, points);
             }
         }
-        using var boundary = new Pen(Color.FromArgb(85, 111, 144));
+        using var boundary = new Pen(Color.FromArgb(32, 76, 110));
         foreach (var line in borders.Value)
         {
             double anchor = Wrap(line[0].Lon - reference);

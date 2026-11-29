@@ -76,19 +76,81 @@ internal sealed class FlightBoard : UserControl
         private Airport? departure, arrival;
         private IReadOnlyList<RouteFix> fixes = [];
         private double zoom = 1;
+        private PointF pan;
+        private Point? dragFrom;
         private AircraftPosition? aircraft;
 
         public TrackPlot()
         {
             DoubleBuffered = true;
-            BackColor = Color.FromArgb(21, 34, 44);
+            SetStyle(ControlStyles.Selectable, true);
+            BackColor = DeskTheme.Terminal;
             ResizeRedraw = true;
         }
 
         public void Zoom(double factor)
         {
-            zoom = factor == 0 ? 1 : Math.Clamp(zoom * factor, 0.2, 7);
+            if (factor == 0)
+            {
+                zoom = 1;
+                pan = PointF.Empty;
+            }
+            else ZoomAt(factor, new PointF(Width / 2f, (Height + 28) / 2f));
             Invalidate();
+        }
+
+        private void ZoomAt(double factor, PointF anchor)
+        {
+            double next = Math.Clamp(zoom * factor, 0.2, 7);
+            float ratio = (float)(next / zoom);
+            float centerX = Width / 2f, centerY = (Height + 28) / 2f;
+            pan = new PointF(anchor.X - centerX + (centerX + pan.X - anchor.X) * ratio,
+                anchor.Y - centerY + (centerY + pan.Y - anchor.Y) * ratio);
+            zoom = next;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            Focus();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ZoomAt(Math.Pow(1.25, e.Delta / 120d), e.Location);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            dragFrom = e.Location;
+            Capture = true;
+            Cursor = Cursors.SizeAll;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragFrom is not { } last) return;
+            pan = new PointF(pan.X + e.X - last.X, pan.Y + e.Y - last.Y);
+            dragFrom = e.Location;
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left) Capture = false;
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            dragFrom = null;
+            Cursor = Cursors.Default;
         }
 
         public void SetPlan(Airport? from, Airport? to, IReadOnlyList<RouteFix> navlog)
@@ -120,13 +182,13 @@ internal sealed class FlightBoard : UserControl
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (Width < 120 || Height < 110) return;
             var area = new Rectangle(0, 0, Width, Height);
-            using var wash = new LinearGradientBrush(area, Color.FromArgb(28, 31, 62), Color.FromArgb(9, 12, 26), 42);
+            using var wash = new LinearGradientBrush(area, Color.FromArgb(8, 24, 52), Color.FromArgb(2, 6, 16), 62);
             g.FillRectangle(wash, area);
 
 
-            using var light = new SolidBrush(Color.FromArgb(230, 237, 255));
-            using var muted = new SolidBrush(Color.FromArgb(167, 179, 219));
-            using var signal = new SolidBrush(Color.FromArgb(198, 176, 255));
+            using var light = new SolidBrush(DeskTheme.Text);
+            using var muted = new SolidBrush(DeskTheme.Muted);
+            using var signal = new SolidBrush(DeskTheme.Signal);
             using var small = new Font("Consolas", 9);
             var reference = departure?.Longitude ?? aircraft?.Longitude ?? arrival?.Longitude ?? 0d;
             var points = new List<(double Lat, double Lon)>(trail);
@@ -146,10 +208,16 @@ internal sealed class FlightBoard : UserControl
             double longitudeScale = Math.Max(.1, Math.Cos((minLat + maxLat) * Math.PI / 360));
             double scale = Math.Min((Width - 145) / Math.Max(2.4, (maxLon - minLon) * longitudeScale),
                 (Height - 90) / Math.Max(2.4, maxLat - minLat)) * zoom;
-            PointF Project(double lat, double normalizedLongitude) => new((float)(Width / 2.0 + (normalizedLongitude - (minLon + maxLon) / 2) * longitudeScale * scale),
-                (float)((Height + 28) / 2.0 - (lat - (minLat + maxLat) / 2) * scale));
+            PointF Project(double lat, double normalizedLongitude) => new((float)(Width / 2.0 + pan.X + (normalizedLongitude - (minLon + maxLon) / 2) * longitudeScale * scale),
+                (float)((Height + 28) / 2.0 + pan.Y - (lat - (minLat + maxLat) / 2) * scale));
             PointF Point(double lat, double lon) => Project(lat, Wrap(lon));
             LandMap.Draw(g, Project, reference);
+            using (var grid = new Pen(Color.FromArgb(22, 0, 229, 255)))
+            {
+                for (int x = 0; x < Width; x += 48) g.DrawLine(grid, x, 0, x, Height);
+                for (int y = 0; y < Height; y += 48) g.DrawLine(grid, 0, y, Width, y);
+            }
+            DeskTheme.Brackets(g, new Rectangle(6, 6, Width - 13, Height - 13), DeskTheme.Accent);
             g.DrawString("LIVE-KARTE · NATURAL EARTH", small, light, 30, 21);
             g.DrawString(fixes.Count > 0 ? $"SimBrief-Route · {fixes.Count} Wegpunkte" : "GPS-Spur / Direktlinie", small, muted, 30, 41);
             if (aircraft is { } liveFix)
@@ -161,7 +229,7 @@ internal sealed class FlightBoard : UserControl
             if (arrival is { } destination) path.Add(Point(destination.Latitude, destination.Longitude));
             if (path.Count > 1)
             {
-                using var planned = new Pen(Color.FromArgb(196, 165, 247), 2) { DashStyle = fixes.Count == 0 ? DashStyle.Dash : DashStyle.Solid };
+                using var planned = new Pen(DeskTheme.Signal, 2) { DashStyle = fixes.Count == 0 ? DashStyle.Dash : DashStyle.Solid };
                 g.DrawLines(planned, path.ToArray());
             }
             PointF? previousLabel = null;
@@ -177,8 +245,11 @@ internal sealed class FlightBoard : UserControl
             }
             if (trail.Count > 1)
             {
-                using var stroke = new Pen(Color.FromArgb(91, 203, 251), 2.4f);
-                g.DrawLines(stroke, trail.Select(p => Point(p.Lat, p.Lon)).ToArray());
+                using var trailGlow = new Pen(Color.FromArgb(60, DeskTheme.Accent), 8f) { LineJoin = LineJoin.Round };
+                using var stroke = new Pen(DeskTheme.Accent, 2.2f) { LineJoin = LineJoin.Round };
+                var trailPoints = trail.Select(p => Point(p.Lat, p.Lon)).ToArray();
+                g.DrawLines(trailGlow, trailPoints);
+                g.DrawLines(stroke, trailPoints);
             }
             Place(departure);
             Place(arrival);
@@ -188,7 +259,7 @@ internal sealed class FlightBoard : UserControl
                 var saved = g.Save();
                 g.TranslateTransform(position.X, position.Y);
                 g.RotateTransform((float)(live.Motion?.HeadingTrue ?? 0));
-                using var halo = new SolidBrush(Color.FromArgb(45, 190, 166, 255));
+                using var halo = new SolidBrush(Color.FromArgb(60, 0, 229, 255));
                 g.FillEllipse(halo, -17, -17, 34, 34);
                 g.FillPolygon(signal, [new PointF(0, -10), new PointF(7, 7), new PointF(0, 3), new PointF(-7, 7)]);
                 g.Restore(saved);

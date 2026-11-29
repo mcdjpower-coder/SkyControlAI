@@ -4,6 +4,7 @@ internal sealed class RadioDesk : UserControl
 {
     private readonly RadioSession session;
     private readonly PreferencesStore preferences;
+    private readonly HashSet<CopilotAction> automaticCalls = [];
     private readonly TableLayoutPanel grid;
     private readonly Label title = DeskTheme.Label("Funkzentrale", 24, true);
     private readonly FlowLayoutPanel copilotPanel;
@@ -21,7 +22,7 @@ internal sealed class RadioDesk : UserControl
     private readonly Label comReadout = DeskTheme.Label("", 10, true, DeskTheme.Accent);
     private readonly RichTextBox log = new() {
         ReadOnly = true, DetectUrls = false, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle,
-        BackColor = Color.FromArgb(11, 20, 31), ForeColor = Color.White, AccessibleName = "ATC-Funkverlauf"
+        BackColor = DeskTheme.Terminal, ForeColor = DeskTheme.Text, AccessibleName = "ATC-Funkverlauf"
     };
     private readonly TextBox input = new() {
         Dock = DockStyle.Fill, PlaceholderText = "Funkspruch schreiben",
@@ -66,7 +67,7 @@ internal sealed class RadioDesk : UserControl
         title.Location = new Point(0, 0);
         active.Location = new Point(2, 47);
         active.ForeColor = DeskTheme.Accent;
-        active.Font = new Font("Segoe UI", 11, FontStyle.Bold);
+        active.Font = DeskTheme.Ui(11, FontStyle.Bold);
         phase.Location = new Point(2, 69);
         phase.ForeColor = DeskTheme.Muted;
         comReadout.Location = new Point(2, 89);
@@ -229,6 +230,7 @@ internal sealed class RadioDesk : UserControl
     public void SetPlan(FlightPlan plan, FlightRules rules)
     {
         session.SetPlan(plan, rules);
+        automaticCalls.Clear();
         hasPlan = true;
         flightRules = rules;
         RefreshCopilotOptions();
@@ -268,6 +270,8 @@ internal sealed class RadioDesk : UserControl
             RefreshCopilotOptions();
         }
         UpdatePhase();
+        if (session.TakeSurfaceNotice() is { } surfaceNotice)
+            Reply(surfaceNotice.Controller, surfaceNotice.Message);
         if (session.TakeAirborneNotice() is { } notice)
         {
             if (session.NextAirborneCall is { } next)
@@ -281,6 +285,14 @@ internal sealed class RadioDesk : UserControl
             }
             Reply(notice.Controller, notice.Message);
         }
+
+        if (!preferences.Current.AutoCopilot || aircraft?.Motion is not { OnGround: false } ||
+            session.NextAirborneCall is not (CopilotAction.DepartureContact or CopilotAction.CenterContact
+                or CopilotAction.Descent or CopilotAction.Approach) ||
+            session.NextAirborneCall is not { } action || automaticCalls.Contains(action) ||
+            session.CopilotTransmission(action) is not { } transmission) return;
+        automaticCalls.Add(action);
+        _ = SendAsync(transmission, copilot: true);
     }
 
     private Task SendInputAsync()
@@ -296,7 +308,7 @@ internal sealed class RadioDesk : UserControl
     {
         if (IsDisposed || string.IsNullOrWhiteSpace(transmission)) return;
         InterruptTour();
-        Append(copilot ? $"Copilot · {session.Pilot}" : session.Pilot, transmission.Trim(), Color.FromArgb(127, 204, 246));
+        Append(copilot ? $"Copilot · {session.Pilot}" : session.Pilot, transmission.Trim(), Color.FromArgb(110, 214, 255));
         if (copilot && voiceEnabled.Checked) _ = SpeakAsync(transmission, copilot: true);
         RadioPhase previous = session.Phase;
         var response = session.Receive(transmission);
@@ -338,6 +350,16 @@ internal sealed class RadioDesk : UserControl
             radioFilter: preferences.Current.RadioFilter,
             volume: (copilot ? preferences.Current.CopilotVolume : preferences.Current.ControllerVolume) / 100f);
 
+    public FlightSituation FlightState => session.Situation;
+
+    /// <summary>Sprachausgabe für Kabinen- und Cockpit-Ansagen der Crew.</summary>
+    public async Task SpeakCrewAsync(string text, bool firstOfficer, bool german, CancellationToken request)
+    {
+        using var token = CancellationTokenSource.CreateLinkedTokenSource(cancellation, tourInterrupt.Token, request);
+        float volume = (firstOfficer ? preferences.Current.CopilotVolume : preferences.Current.ControllerVolume) / 100f;
+        await voice.SpeakAsync(text, OutputDevice?.Invoke() ?? -1, token.Token, copilot: firstOfficer && !german, tour: german, volume: volume);
+    }
+
     public async Task SpeakTourAsync(string text, CancellationToken request)
     {
         using var token = CancellationTokenSource.CreateLinkedTokenSource(cancellation, tourInterrupt.Token, request);
@@ -363,7 +385,7 @@ internal sealed class RadioDesk : UserControl
 
     private void Reply(string controller, string message, string? spoken = null)
     {
-        Append(controller, message, Color.FromArgb(125, 235, 198));
+        Append(controller, message, DeskTheme.Good);
         if (voiceEnabled.Checked) _ = SpeakAsync(spoken ?? message);
     }
 

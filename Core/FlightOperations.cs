@@ -12,7 +12,8 @@ internal sealed class FlightOperations
     private double destinationElevation;
     private bool airborneNearDestination, departureObserved, arrivalObserved;
     private bool checkedIn, descentAcknowledged, sentCenterNotice, sentDescentNotice, sentApproachNotice;
-    private bool pushback, holdingShort, takeoff, approach, landing;
+    private bool pushback, taxiInstructions, holdingShort, takeoff, approach, landing, runwayVacated;
+    private bool sentDeliveryNotice, sentGroundNotice, sentHoldingNotice, sentFinalNotice, sentVacatedNotice;
     private RunwayEnd? departureRunway, arrivalRunway;
 
     public FlightOperations(AirportDirectory? airports) => this.airports = airports;
@@ -22,6 +23,8 @@ internal sealed class FlightOperations
     {
         airborneNearDestination = departureObserved = arrivalObserved = pushback = holdingShort = takeoff = approach = landing = false;
         checkedIn = descentAcknowledged = sentCenterNotice = sentDescentNotice = sentApproachNotice = false;
+        taxiInstructions = runwayVacated = false;
+        sentDeliveryNotice = sentGroundNotice = sentHoldingNotice = sentFinalNotice = sentVacatedNotice = false;
         departureRunway = arrivalRunway = null;
         Situation = new(FlightStage.Unavailable, null, null, null, null);
     }
@@ -41,7 +44,7 @@ internal sealed class FlightOperations
         if (!motion.OnGround && arrivalObserved)
         {
             arrivalObserved = false;
-            approach = landing = false;
+            approach = landing = runwayVacated = sentFinalNotice = sentVacatedNotice = false;
             arrivalRunway = null;
         }
         var stage = motion.OnGround
@@ -124,6 +127,7 @@ internal sealed class FlightOperations
                 pushback = true;
                 return Reply("pushback approved. Advise ready to taxi.");
             case CopilotAction.Taxi:
+                taxiInstructions = true;
                 departureRunway ??= Situation.SuggestedRunway;
                 return Reply($"expect runway {runway}. Use the airport chart for taxi routing. Hold short and report ready.");
             case CopilotAction.HoldingShort:
@@ -158,11 +162,14 @@ internal sealed class FlightOperations
                 landing = true;
                 return Reply($"runway {runway}, cleared to land.");
             case CopilotAction.GoAround:
-                approach = landing = false;
+                approach = landing = runwayVacated = sentFinalNotice = sentVacatedNotice = false;
             arrivalRunway = null;
                 return Reply("go around. Fly the published missed approach and advise intentions.");
-            default:
+            case CopilotAction.RunwayVacated:
+                runwayVacated = true;
                 return Reply("roger, runway vacated. Use the airport chart and advise parking intentions.");
+            default:
+                return Reply("stand by.");
         }
     }
 
@@ -181,9 +188,47 @@ internal sealed class FlightOperations
         _ => null
     };
 
+    public RadioReply? TakeSurfaceNotice(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized)
+    {
+        RadioReply Notice(string airport, string role, string text) => new($"{airport} {role}", $"{plan.Callsign}, {text}");
+        if (Situation.Stage == FlightStage.Parked && Situation.DepartureDistance is <= 5 && !takeoff)
+        {
+            if (!departureAuthorized && phase == RadioPhase.Ready && !sentDeliveryNotice &&
+                (rules == FlightRules.Vfr || !string.IsNullOrWhiteSpace(plan.Route)))
+            {
+                sentDeliveryNotice = true;
+                return rules == FlightRules.Ifr
+                    ? Notice(plan.Departure, "Delivery", "advise when ready to copy your IFR clearance.")
+                    : Notice(plan.Departure, "Tower", "advise when ready for VFR departure.");
+            }
+            if (departureAuthorized && !pushback && !taxiInstructions && !sentGroundNotice)
+            {
+                sentGroundNotice = true;
+                return Notice(plan.Departure, "Ground", "advise when ready for pushback or taxi.");
+            }
+        }
+        if (departureAuthorized && taxiInstructions && !takeoff && !holdingShort && !sentHoldingNotice && NearRunway())
+        {
+            sentHoldingNotice = true;
+            return Notice(plan.Departure, "Ground", $"hold short runway {Situation.SuggestedRunway!.Designator}. Report when holding short.");
+        }
+        if (Situation.Stage == FlightStage.Arrived && !runwayVacated && !sentVacatedNotice)
+        {
+            sentVacatedNotice = true;
+            return Notice(plan.Arrival, "Tower", "vacate the runway when able. Report runway vacated.");
+        }
+        return null;
+    }
+
     public RadioReply? TakeNotice(FlightPlan plan)
     {
         RadioReply Notice(string text) => new(CurrentStation(plan), $"{plan.Callsign}, {text}");
+        if (Situation.Stage == FlightStage.Arrival && approach && !landing && !sentFinalNotice && InLandingWindow())
+        {
+            sentFinalNotice = true;
+            return new RadioReply($"{plan.Arrival} Tower",
+                $"{plan.Callsign}, report final when runway {Situation.SuggestedRunway!.Designator} is in sight.");
+        }
         if (Situation.Stage == FlightStage.Arrival && !approach && !sentApproachNotice)
         {
             sentApproachNotice = true;
