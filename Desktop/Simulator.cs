@@ -1,0 +1,166 @@
+using System.Runtime.InteropServices;
+using SkyControl;
+
+internal sealed class Simulator : IDisposable
+{
+    private IntPtr connection;
+    private DateTimeOffset retryAfter, lastData;
+    private bool confirmed;
+
+    public AircraftRadios? Radios { get; private set; }
+    public AircraftPosition? Position { get; private set; }
+    public string Status { get; private set; } = "SimConnect wird geprüft";
+
+    public void Poll()
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (connection == IntPtr.Zero && now < retryAfter) return;
+
+        try
+        {
+            if (connection == IntPtr.Zero)
+            {
+                retryAfter = now.AddSeconds(5);
+                Verify(Open(out connection, "SkyControl AI", IntPtr.Zero, 0, IntPtr.Zero, 0));
+                lastData = now;
+                Status = "SimConnect wartet auf Antwort";
+            }
+
+            for (int i = 0; i < 32; i++)
+            {
+                int dispatchResult = Next(connection, out IntPtr data, out uint size);
+                // The SDK can return E_FAIL while no message is ready to dispatch.
+                if (dispatchResult == unchecked((int)0x80004005)) break;
+                Verify(dispatchResult);
+                if (data == IntPtr.Zero || size < 12) break;
+                int id = Marshal.ReadInt32(data, 8);
+                if (id == 0) break;
+                if (id == 3) { Disconnect("Simulator wurde beendet"); return; }
+                if (id == 1 && size >= 24)
+                    throw new InvalidOperationException($"SimConnect-Ausnahme {Marshal.ReadInt32(data, 12)}");
+                if (id == 2 && !confirmed)
+                {
+                    confirmed = true;
+                    Add("PLANE LATITUDE", "degrees");
+                    Add("PLANE LONGITUDE", "degrees");
+                    Add("PLANE ALTITUDE", "feet");
+                    Add("SIM ON GROUND", "bool");
+                    Add("GROUND VELOCITY", "knots");
+                    Add("PLANE HEADING DEGREES TRUE", "degrees");
+                    Add("AMBIENT WIND DIRECTION", "degrees");
+                    Add("AMBIENT WIND VELOCITY", "knots");
+                    Add("PRESSURE ALTITUDE", "meters");
+                    Verify(Request(connection, 1, 1, 0, 4, 0, 0, 0, 0));
+                    Add("COM ACTIVE FREQUENCY:1", "Hz", 2);
+                    Add("COM STANDBY FREQUENCY:1", "Hz", 2);
+                    Add("COM ACTIVE FREQUENCY:2", "Hz", 2);
+                    Add("COM STANDBY FREQUENCY:2", "Hz", 2);
+                    Add("LIGHT LANDING", "bool", 2);
+                    Verify(Request(connection, 2, 2, 0, 4, 0, 0, 0, 0));
+                    Verify(MapEvent(connection, 10, "COM_STBY_RADIO_SET_HZ"));
+                    Verify(MapEvent(connection, 11, "COM_STBY_RADIO_SWAP"));
+                    Verify(MapEvent(connection, 12, "COM2_STBY_RADIO_SET_HZ"));
+                    Verify(MapEvent(connection, 13, "COM2_RADIO_SWAP"));
+                    Verify(MapEvent(connection, 14, "LANDING_LIGHTS_SET"));
+                    Status = "SimConnect verbunden · warte auf Flugdaten";
+                }
+                if (id == 8 && size >= AircraftPosition.PacketSize && size <= 4096)
+                {
+                    var packet = new byte[size];
+                    Marshal.Copy(data, packet, 0, packet.Length);
+                    if (AircraftRadios.Decode(packet) is { } radios) Radios = radios;
+                    if (AircraftPosition.FromSimConnect(packet) is { } position)
+                    {
+                        Position = position;
+                        lastData = now;
+                        Status = "SimConnect verbunden · Live-Daten";
+                    }
+                }
+            }
+
+            if (now - lastData > TimeSpan.FromSeconds(15))
+                Disconnect("Keine aktuellen Flugdaten · erneuter Verbindungsversuch");
+        }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+            or COMException or InvalidOperationException)
+        {
+            Disconnect(e is DllNotFoundException
+                ? "SimConnect.dll fehlt · MSFS-2024-SDK-DLL neben die Anwendung legen"
+                : e.Message);
+        }
+    }
+
+    private static void Verify(int result)
+    {
+        if (result < 0) throw new COMException($"SimConnect HRESULT 0x{result:X8}", result);
+    }
+
+    public void SetStandby(int radio, uint hz) => SendRadio(radio, swap: false, hz);
+    public void SwapRadio(int radio) => SendRadio(radio, swap: true, 0);
+    public void SetLandingLights(bool enabled)
+    {
+        if (connection == IntPtr.Zero || Radios?.LandingLights is null)
+            throw new InvalidOperationException("Kein Lichtstatus aus MSFS verfügbar.");
+        SendCockpitEvent(14, enabled ? 1u : 0u);
+    }
+
+    private void SendRadio(int radio, bool swap, uint value)
+    {
+        if (radio is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(radio));
+        if (connection == IntPtr.Zero || Radios is null)
+            throw new InvalidOperationException("Keine Live-Funkdaten aus MSFS verfügbar.");
+        uint eventId = (uint)(10 + 2 * (radio - 1) + (swap ? 1 : 0));
+        SendCockpitEvent(eventId, value);
+    }
+
+    private void SendCockpitEvent(uint eventId, uint value)
+    {
+        const uint groupPriorityHighest = 1, groupIdIsPriority = 0x10;
+        Verify(Transmit(connection, 0, eventId, value, groupPriorityHighest, groupIdIsPriority));
+    }
+
+    private void Add(string name, string unit, uint definition = 1)
+    {
+        const uint float64 = 4, unusedDatumId = uint.MaxValue;
+        Verify(AddDefinition(connection, definition, name, unit, float64, 0, unusedDatumId));
+    }
+
+    private void Disconnect(string status)
+    {
+        if (connection != IntPtr.Zero)
+        {
+            try { Close(connection); }
+            finally { connection = IntPtr.Zero; }
+        }
+        confirmed = false;
+        Position = null;
+        Radios = null;
+        retryAfter = DateTimeOffset.UtcNow.AddSeconds(5);
+        Status = status;
+    }
+
+    public void Dispose() => Disconnect("SimConnect getrennt");
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Open", ExactSpelling = true, CharSet = CharSet.Ansi)]
+    private static extern int Open(out IntPtr handle, string name, IntPtr window, uint message, IntPtr signal, uint config);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close", ExactSpelling = true)]
+    private static extern int Close(IntPtr handle);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_GetNextDispatch", ExactSpelling = true)]
+    private static extern int Next(IntPtr handle, out IntPtr data, out uint size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", ExactSpelling = true, CharSet = CharSet.Ansi)]
+    private static extern int AddDefinition(IntPtr handle, uint definition, string name, string unit, uint type, float epsilon, uint datum);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject", ExactSpelling = true)]
+    private static extern int Request(IntPtr handle, uint request, uint definition, uint obj, uint period, uint flags, uint origin, uint interval, uint limit);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_MapClientEventToSimEvent", ExactSpelling = true, CharSet = CharSet.Ansi)]
+    private static extern int MapEvent(IntPtr handle, uint eventId, string name);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_TransmitClientEvent", ExactSpelling = true)]
+    private static extern int Transmit(IntPtr handle, uint objectId, uint eventId, uint data, uint group, uint flags);
+}

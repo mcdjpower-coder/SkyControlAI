@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PlatformTarget>x64</PlatformTarget><AssemblyName>SkyControlAI</AssemblyName></PropertyGroup><ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup><ItemGroup>
+  <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+  <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.12.26" />
+  <PackageReference Include="Whisper.net" Version="1.9.1" />
+  <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+</ItemGroup><ItemGroup Condition="Exists('../models/ggml-tiny.bin')">
+  <Content Include="../models/ggml-tiny.bin" Link="models/ggml-tiny.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+<ItemGroup Condition="Exists('../models/vits-piper-en_US-ljspeech-medium/en_US-ljspeech-medium.onnx')">
+  <Content Include="../models/vits-piper-en_US-ljspeech-medium/**/*" Link="models/vits-piper-en_US-ljspeech-medium/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+<ItemGroup Condition="Exists('../models/vits-piper-en_US-ryan-medium/en_US-ryan-medium.onnx')">
+  <Content Include="../models/vits-piper-en_US-ryan-medium/**/*" Link="models/vits-piper-en_US-ryan-medium/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+<ItemGroup>
+  <Content Include="../Data/*.csv;../Data/*.geojson" Link="Data/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+<ItemGroup Condition="Exists('../models/vits-piper-de_DE-thorsten-medium/de_DE-thorsten-medium.onnx')">
+  <Content Include="../models/vits-piper-de_DE-thorsten-medium/**/*" Link="models/vits-piper-de_DE-thorsten-medium/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+<ItemGroup Condition="Exists('../models/kokoro-en-v0_19/model.onnx')">
+  <Content Include="../models/kokoro-en-v0_19/**/*" Link="models/kokoro-en-v0_19/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+</ItemGroup>
+</Project>

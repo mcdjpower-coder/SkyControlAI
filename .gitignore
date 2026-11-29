@@ -1,0 +1,14 @@
+/.build/
+/Data/
+/models/
+/Pakete/
+/Profile/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+ptt-settings.json
+preferences.json
+.env
+.env.*
