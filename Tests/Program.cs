@@ -18,6 +18,22 @@ Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5500), new(2, 0.01, 0, 9
 Check(TrafficAdvisory.Find(ownTraffic with { Motion = ownTraffic.Motion! with { OnGround = true } },
     [new(1, 0, 0.05, 5500)]) is null, "Traffic stays quiet on the ground");
 
+var trafficPacket = new byte[72];
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket, 72);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(8), 9);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(12), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(16), 23);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(20), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(36), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(40), 50);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(48), 8);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(56), 5000);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(64), 1);
+Check(TrafficAircraft.Decode(trafficPacket) is { Id: 23, OnGround: true },
+    "Traffic decoder keeps ground aircraft for the map");
+Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5000, OnGround: true)]) is null,
+    "Ground targets are excluded from airborne voice advisories");
+
 var atis = AtisReport.Compose("EDDF", "METAR EDDF 300650Z AUTO VRB02KT 3600 BR OVC004 01/01 Q1030 TEMPO 6000");
 Check(atis is not null && atis.Contains("information Golf") && atis.Contains("Wind variable at 2 knots") &&
     atis.Contains("Visibility 3600 meters") && atis.Contains("Overcast at 400 feet") &&

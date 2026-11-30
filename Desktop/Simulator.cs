@@ -5,7 +5,11 @@ internal sealed class Simulator : IDisposable
 {
     private IntPtr connection;
     private DateTimeOffset retryAfter, lastData;
+    private const uint TrafficRadiusMeters = 55_560;
+    private const uint AircraftObjectType = 2;
     private bool confirmed, trafficAvailable;
+    public string TrafficStatus => !confirmed ? "warte auf MSFS"
+        : !trafficAvailable ? "SimConnect-Abfrage nicht verfügbar" : $"30 NM · {traffic.Count} Ziele";
     private DateTimeOffset nextTrafficRequest;
     private uint? ownObjectId;
     private readonly Dictionary<uint, (TrafficAircraft Target, DateTimeOffset Seen)> traffic = new();
@@ -119,15 +123,15 @@ internal sealed class Simulator : IDisposable
                 }
             }
 
-            if (trafficAvailable && Position?.Motion is { OnGround: false } && now >= nextTrafficRequest)
+            if (trafficAvailable && Position is not null && now >= nextTrafficRequest)
             {
                 nextTrafficRequest = now.AddSeconds(3);
-                try { trafficAvailable = RequestTraffic(connection, 4, 4, 13_000, 2) >= 0; }
+                try { trafficAvailable = RequestTraffic(connection, 4, 4, TrafficRadiusMeters, AircraftObjectType) >= 0; }
                 catch (EntryPointNotFoundException) { trafficAvailable = false; }
                 foreach (var stale in traffic.Where(entry => now - entry.Value.Seen > TimeSpan.FromSeconds(8)).Select(entry => entry.Key).ToArray())
                     traffic.Remove(stale);
             }
-            else if (Position?.Motion is not { OnGround: false } || !trafficAvailable)
+            else if (Position is null || !trafficAvailable)
                 traffic.Clear();
 
             if (now - lastData > TimeSpan.FromSeconds(15))

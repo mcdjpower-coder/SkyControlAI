@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace SkyControl;
 
-public sealed record TrafficAircraft(uint Id, double Latitude, double Longitude, double AltitudeFeet)
+public sealed record TrafficAircraft(uint Id, double Latitude, double Longitude, double AltitudeFeet, bool OnGround = false)
 {
     public static TrafficAircraft? Decode(ReadOnlySpan<byte> packet)
     {
@@ -17,9 +17,9 @@ public sealed record TrafficAircraft(uint Id, double Latitude, double Longitude,
         double lon = BinaryPrimitives.ReadDoubleLittleEndian(packet[48..]);
         double altitude = BinaryPrimitives.ReadDoubleLittleEndian(packet[56..]);
         double onGround = BinaryPrimitives.ReadDoubleLittleEndian(packet[64..]);
-        return onGround == 0 && double.IsFinite(lat) && double.IsFinite(lon) && double.IsFinite(altitude)
+        return double.IsFinite(onGround) && double.IsFinite(lat) && double.IsFinite(lon) && double.IsFinite(altitude)
             && Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180
-            ? new(BinaryPrimitives.ReadUInt32LittleEndian(packet[16..]), lat, lon, altitude) : null;
+            ? new(BinaryPrimitives.ReadUInt32LittleEndian(packet[16..]), lat, lon, altitude, onGround != 0) : null;
     }
 }
 
@@ -31,6 +31,7 @@ public sealed record TrafficAdvisory(TrafficAircraft Target, int Clock, double D
         TrafficAdvisory? closest = null;
         foreach (var target in traffic)
         {
+            if (target.OnGround) continue;
             double distance = AirportDirectory.DistanceNm(own.Latitude, own.Longitude, target.Latitude, target.Longitude);
             double altitude = target.AltitudeFeet - own.AltitudeFeet;
             if (distance is < 0.08 or > 5 || Math.Abs(altitude) > 1500 ||

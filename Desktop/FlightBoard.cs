@@ -94,7 +94,7 @@ internal sealed class FlightBoard : UserControl
         plot.SetPlan(airports?.Find(plan.Departure), destination, plan.Fixes);
     }
 
-    public void UpdateTraffic(IEnumerable<TrafficAircraft> traffic) => plot.SetTraffic(traffic);
+    public void UpdateTraffic(IEnumerable<TrafficAircraft> traffic, string status) => plot.SetTraffic(traffic, status);
     public void UpdateAircraft(AircraftPosition? aircraft)
     {
         plot.SetAircraft(aircraft);
@@ -123,6 +123,7 @@ internal sealed class FlightBoard : UserControl
         private readonly Airport[] mapAirports;
         private readonly List<(Airport Airport, PointF Point)> airportMarkers = [];
         private TrafficAircraft[] traffic = [];
+        private string trafficStatus = "warte auf MSFS";
         private Point mouseDown;
         private bool moved;
         private PointF? lastAircraftPoint;
@@ -142,10 +143,11 @@ internal sealed class FlightBoard : UserControl
             ResizeRedraw = true;
         }
 
-        public void SetTraffic(IEnumerable<TrafficAircraft> sample)
+        public void SetTraffic(IEnumerable<TrafficAircraft> sample, string status)
         {
             var next = sample.ToArray();
-            if (traffic.SequenceEqual(next)) return;
+            if (trafficStatus == status && traffic.SequenceEqual(next)) return;
+            trafficStatus = status;
             traffic = next;
             if (Visible && ShowTraffic) Invalidate();
         }
@@ -396,14 +398,17 @@ internal sealed class FlightBoard : UserControl
             {
                 using var trafficStroke = new Pen(Color.FromArgb(250, 184, 101), 1.4f);
                 using var trafficText = new SolidBrush(trafficStroke.Color);
+                int visible = 0;
                 foreach (var target in traffic)
                 {
                     var mark = Point(target.Latitude, target.Longitude);
                     if (!area.Contains((int)mark.X, (int)mark.Y)) continue;
+                    visible++;
                     g.DrawPolygon(trafficStroke, [new PointF(mark.X, mark.Y - 5), new PointF(mark.X + 5, mark.Y),
                         new PointF(mark.X, mark.Y + 5), new PointF(mark.X - 5, mark.Y)]);
-                    g.DrawString($"{target.AltitudeFeet:0} ft", small, trafficText, mark.X + 7, mark.Y - 8);
+                    g.DrawString(target.OnGround ? "GND" : $"{target.AltitudeFeet:0} ft", small, trafficText, mark.X + 7, mark.Y - 8);
                 }
+                g.DrawString($"MSFS-Verkehr · {trafficStatus} · {visible} im Ausschnitt", small, trafficText, 30, Height - 21);
             }
             double lengthNm = Math.Pow(10, Math.Floor(Math.Log10(7500 / scale)));
             float lengthPx = (float)(lengthNm * scale / 60);
