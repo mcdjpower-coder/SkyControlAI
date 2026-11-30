@@ -156,3 +156,10 @@ Flughafen wird der Nahbereich um das Flugzeug geladen. Beschriftungen und
 Standplatzpunkte erscheinen abhängig vom Zoom. Ein Klick auf einen
 Standplatz zeigt Kennung und Koordinaten. Mit **Streckenkarte** geht es zurück.
 Die Vorfeldgeometrie wird bei Bedarf aus OpenStreetMap geladen.
+
+
+Die 2D-Grundkarte lädt sichtbare OpenStreetMap-Straßenkacheln und
+zeichnet Flugroute und Vorfeld darüber. Die 3D-Ansicht projiziert diese
+Karte auf die Geländehöhen. Die Kacheln werden lokal im Programmordner
+zwischengespeichert. Natural Earth bleibt als 2D-Grundlage verfügbar,
+wenn Online-Kacheln fehlen.

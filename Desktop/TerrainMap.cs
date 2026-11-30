@@ -6,6 +6,7 @@ internal sealed class TerrainMap : Control
     private const int Zoom = 11, SamplesPerTile = 16, Grid = SamplesPerTile * 3 + 1, WorldTiles = 1 << Zoom;
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly AirportDirectory? airports;
+    private readonly StreetMapTiles streetMap;
     private CancellationTokenSource? request, featuresRequest;
     private readonly Dictionary<string, AirportFeature[]> featureCache = new();
     private string? featureStatus;
@@ -24,6 +25,8 @@ internal sealed class TerrainMap : Control
     public TerrainMap(AirportDirectory? airports)
     {
         this.airports = airports;
+        streetMap = new StreetMapTiles(this);
+        streetMap.SetDarkColors();
         SetStyle(ControlStyles.Selectable, true);
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -253,6 +256,18 @@ internal sealed class TerrainMap : Control
             g.FillPolygon(fill, polygon);
         }
 
+        bool mapTexture = false;
+        for (int tileY = 0; tileY < 3; tileY++)
+        for (int tileX = 0; tileX < 3; tileX++)
+        {
+            int startX = tileX * SamplesPerTile, startY = tileY * SamplesPerTile;
+            PointF ProjectTexture(int x, int y) => points[startX + x * 4, startY + y * 4];
+            PointF[] corners = [ProjectTexture(0, 0), ProjectTexture(0, 4), ProjectTexture(4, 0), ProjectTexture(4, 4)];
+            if (corners.All(point => point.X < 0) || corners.All(point => point.X > Width) ||
+                corners.All(point => point.Y < 0) || corners.All(point => point.Y > Height)) continue;
+            mapTexture |= streetMap.DrawTerrainTile(g, Zoom, leftTile + tileX, topTile + tileY, ProjectTexture);
+        }
+
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (featureCache.TryGetValue(selected.Code, out var features))
         {
@@ -307,7 +322,9 @@ internal sealed class TerrainMap : Control
             g.DrawString($"{live.AltitudeFeet:0} ft", font, ownBrush, position.X + 7, position.Y - 7);
         }
         g.DrawString($"{selected.Code} · {selected.Name}", font, text, 18, 14);
-        g.DrawString("Mapzen / AWS · Mausrad: Zoom · Links: verschieben · Rechts: drehen", font, muted, 18, Height - 27);
+        string sources = mapTexture ? "© OpenStreetMap contributors · Gelände: Mapzen / AWS" : "Gelände: Mapzen / AWS";
+        g.DrawString(sources, font, muted, 18, Height - 46);
+        g.DrawString("Mausrad: Zoom · Links: verschieben · Rechts: drehen", font, muted, 18, Height - 27);
 
         PointF? Geographic(double lat, double lon, double meters)
         {
@@ -327,6 +344,7 @@ internal sealed class TerrainMap : Control
         {
             request?.Cancel();
             featuresRequest?.Cancel();
+            streetMap.Dispose();
         }
         base.Dispose(disposing);
     }

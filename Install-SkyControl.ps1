@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [Parameter(Mandatory = $true)][string]$Source,
     [string]$Destination = 'D:\SkyControl AI',
@@ -33,7 +33,7 @@ foreach ($location in $versions,$profile) {
 }
 $revision = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $installed = Join-Path $versions $revision
-& robocopy.exe $sourcePath $installed /E /XJ /XD Profile /XF ptt-settings.json preferences.json flights.jsonl /NFL /NDL /NJH /NJS /NP | Out-Null
+& robocopy.exe $sourcePath $installed /E /XJ /XD Profile MapCache /XF ptt-settings.json preferences.json flights.jsonl /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Kopieren fehlgeschlagen. Der bestehende Start bleibt gültig." }
 foreach ($required in 'SkyControlAI.exe','SkyControlAI.dll','coreclr.dll') {
     if (-not (Test-Path -LiteralPath (Join-Path $installed $required) -PathType Leaf)) {

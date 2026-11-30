@@ -226,6 +226,7 @@ internal sealed class FlightBoard : UserControl
 
         private readonly AirportDirectory? airports;
         private readonly Airport[] mapAirports;
+        private readonly StreetMapTiles streetMap;
         private readonly List<(Airport Airport, PointF Point)> airportMarkers = [];
         private Point mouseDown;
         private bool moved;
@@ -257,6 +258,8 @@ internal sealed class FlightBoard : UserControl
         public TrackPlot(AirportDirectory? airports)
         {
             this.airports = airports;
+            streetMap = new StreetMapTiles(this);
+            streetMap.SetDarkColors();
             mapAirports = airports?.MapAirports.Where(airport => airport.Type is "large_airport" or "medium_airport" or "small_airport").
                 OrderBy(airport => airport.Type == "large_airport" ? 0 : airport.Type == "medium_airport" ? 1 : 2).ToArray() ?? [];
             DoubleBuffered = true;
@@ -376,6 +379,12 @@ internal sealed class FlightBoard : UserControl
             if (Visible) Invalidate();
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) streetMap.Dispose();
+            base.Dispose(disposing);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -423,6 +432,13 @@ internal sealed class FlightBoard : UserControl
                 (float)((Height + 28) / 2.0 + pan.Y - (lat - (minLat + maxLat) / 2) * scale));
             PointF Point(double lat, double lon) => Project(lat, Wrap(lon));
             LandMap.Draw(g, Project, reference);
+            double centerLon = reference + (minLon + maxLon) / 2;
+            double centerLat = (minLat + maxLat) / 2;
+            double pxPerLon = longitudeScale * scale;
+            double originX = Width / 2d + pan.X, originY = (Height + 28) / 2d + pan.Y;
+            bool streetMapVisible = streetMap.Draw(g, area, (lat, lon) => Project(lat, lon - reference),
+                centerLon - originX / pxPerLon, centerLon + (Width - originX) / pxPerLon,
+                centerLat - (Height - originY) / scale, centerLat + originY / scale, pxPerLon);
             if (SurfaceMode && ShowAirports) PaintSurface();
             PaintReferenceFeatures();
 
@@ -528,7 +544,7 @@ internal sealed class FlightBoard : UserControl
                 for (int y = 0; y < Height; y += 48) g.DrawLine(grid, 0, y, Width, y);
             }
             DeskTheme.Brackets(g, new Rectangle(6, 6, Width - 13, Height - 13), DeskTheme.Accent);
-            g.DrawString(surfaceCenter is { } selected ? $"{selected.Airport.Code} · VORFELDKARTE" : "LIVE-KARTE · NATURAL EARTH",
+            g.DrawString(surfaceCenter is { } selected ? $"{selected.Airport.Code} · VORFELDKARTE" : "LIVE-KARTE",
                 small, light, 30, 21);
             g.DrawString(fixes.Count > 0 ? $"SimBrief-Route · {fixes.Count} Wegpunkte" : "GPS-Spur / Direktlinie", small, muted, 30, 41);
             if (aircraft is { } liveFix)
@@ -562,8 +578,11 @@ internal sealed class FlightBoard : UserControl
                 g.DrawLines(trailGlow, trailPoints);
                 g.DrawLines(stroke, trailPoints);
             }
-            g.DrawString(SurfaceMode ? "© OpenStreetMap contributors · Nahbereich" :
-                "MSFS-Spieler · Spielerdaten derzeit nicht verfügbar", small, muted, 30, Height - 21);
+            string mapSource = streetMapVisible || SurfaceMode ? "© OpenStreetMap contributors" : "Natural Earth";
+            using var sourceBackground = new SolidBrush(Color.FromArgb(218, 10, 21, 32));
+            var sourceSize = g.MeasureString(mapSource, small);
+            g.FillRectangle(sourceBackground, 24, Height - 25, sourceSize.Width + 12, 19);
+            g.DrawString(mapSource, small, light, 30, Height - 22);
             double lengthNm = Math.Pow(10, Math.Floor(Math.Log10(7500 / scale)));
             float lengthPx = (float)(lengthNm * scale / 60);
             using (var scalePen = new Pen(DeskTheme.Muted))
