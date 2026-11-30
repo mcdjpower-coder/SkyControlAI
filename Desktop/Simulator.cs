@@ -60,6 +60,9 @@ internal sealed class Simulator : IDisposable
                     Add("AMBIENT WIND DIRECTION", "degrees");
                     Add("AMBIENT WIND VELOCITY", "knots");
                     Add("PRESSURE ALTITUDE", "meters");
+                    Add("VERTICAL SPEED", "feet per second");
+                    Add("PLANE ALT ABOVE GROUND", "feet");
+                    Add("AIRSPEED INDICATED", "knots");
                     Verify(Request(connection, 1, 1, 0, 4, 0, 0, 0, 0));
                     Add("COM ACTIVE FREQUENCY:1", "Hz", 2);
                     Add("COM STANDBY FREQUENCY:1", "Hz", 2);

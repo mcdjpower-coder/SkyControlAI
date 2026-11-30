@@ -96,7 +96,7 @@ internal sealed class LogbookDesk : UserControl
     private readonly Queue<LoggedFlight> pending = new();
     private readonly Label status = DeskTheme.Label("", 10, false, DeskTheme.Muted);
     private readonly ListView entries = DeskTable.Create("Gespeicherte Flüge", ("Datum", 125), ("Rufzeichen", 115),
-        ("Geplante Strecke", 145), ("Luftzeit", 95), ("Distanz", 95), ("Status", 110));
+        ("Geplante Strecke", 145), ("Luftzeit", 95), ("Distanz", 95), ("Landerate", 95), ("Status", 110));
     private readonly Button finish = new() { Text = "Flug abschließen", AutoSize = true, Enabled = false };
 
     public LogbookDesk(string path)
@@ -166,6 +166,7 @@ internal sealed class LogbookDesk : UserControl
                 entries.Items.Add(new ListViewItem([
                     flight.Ended.ToLocalTime().ToString("dd.MM.yyyy"), flight.Callsign, $"{flight.Departure} → {flight.Arrival}",
                     $"{(int)flight.AirTime.TotalHours}:{flight.AirTime.Minutes:00}", $"{flight.DistanceNm:F0} NM",
+                    flight.LandingRateFpm is { } rate ? $"{rate} ft/min" : "—",
                     flight.Landed ? "Gelandet" : "Beendet"
                 ]));
             status.Text = all.Count == 0 ? "Aufzeichnung beginnt mit Live-Telemetrie in der Luft." : $"{all.Count} gespeicherte Flüge";

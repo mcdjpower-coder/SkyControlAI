@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace SkyControl;
 
 public sealed record LoggedFlight(Guid Id, string Callsign, string Departure, string Arrival, FlightRules Rules,
-    DateTimeOffset Started, DateTimeOffset Ended, TimeSpan AirTime, double DistanceNm, bool Landed);
+    DateTimeOffset Started, DateTimeOffset Ended, TimeSpan AirTime, double DistanceNm, bool Landed, int? LandingRateFpm = null);
 
 public sealed class FlightRecorder
 {
@@ -13,6 +13,7 @@ public sealed class FlightRecorder
     private AircraftPosition? lastPosition;
     private TimeSpan airTime;
     private double distance;
+    private int? landingRate;
     private Guid id;
     private DateTimeOffset? groundSince;
     private bool waitForGround;
@@ -42,6 +43,10 @@ public sealed class FlightRecorder
         if (motion.OnGround)
         {
             waitForGround = false;
+            if (groundSince is null)
+                landingRate = lastAirTime is { } previousAir && now >= previousAir && now - previousAir <= TimeSpan.FromSeconds(3) &&
+                    lastPosition?.Motion?.VerticalSpeedFpm is <= 0 and > -60000 and { } rate
+                    ? (int)Math.Round(rate) : null;
             lastPosition = null;
             lastAirTime = null;
             if (!Active) return null;
@@ -77,7 +82,7 @@ public sealed class FlightRecorder
     {
         if (plan is null || started is not { } first) return null;
         var entry = new LoggedFlight(id, plan.Callsign, plan.Departure, plan.Arrival, rules,
-            first, now, airTime, distance, landed);
+            first, now, airTime, distance, landed, landed ? landingRate : null);
         Reset();
         waitForGround = !landed;
         return entry;
@@ -89,6 +94,7 @@ public sealed class FlightRecorder
         lastPosition = null;
         airTime = TimeSpan.Zero;
         distance = 0;
+        landingRate = null;
     }
 }
 

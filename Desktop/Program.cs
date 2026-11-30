@@ -22,6 +22,7 @@ internal sealed class FlightDesk : Form
     private readonly FlightBoard overview;
     private readonly AirportDesk airportDesk;
     private readonly LogbookDesk logbook;
+    private readonly ChecklistDesk checklists;
     private readonly TourDesk tours;
     private readonly CrewDesk crewDesk;
     private readonly CopilotLights copilotLights = new();
@@ -144,14 +145,15 @@ internal sealed class FlightDesk : Form
         atcInitiative.CheckedChanged += (_, _) => SaveSettings();
         airportDesk = new AirportDesk(airports, lifetime.Token) { Dock = DockStyle.Fill };
         logbook = new LogbookDesk(Path.Combine(Path.GetDirectoryName(GetSettingsPath())!, "flights.jsonl")) { Dock = DockStyle.Fill };
+        checklists = new ChecklistDesk(radio.SpeakCrewAsync, lifetime.Token, preferences) { Dock = DockStyle.Fill };
         overview = new FlightBoard(airports, () => ShowPage(planPage), () => ShowPage(radio)) { Dock = DockStyle.Fill };
-        pages.Controls.AddRange([overview, radio, crewDesk, radioPanel, planPage, airportDesk, tours, logbook, audioPage, voicePage, profilePage, settingsPage]);
+        pages.Controls.AddRange([overview, radio, crewDesk, radioPanel, planPage, airportDesk, tours, logbook, checklists, audioPage, voicePage, profilePage, settingsPage]);
         shell.Controls.Add(pages, 1, 1);
         Controls.Add(shell);
 
         var screens = new[] { (Title: "Flugübersicht", Page: (Control)overview), (Title: "Funkzentrale", Page: (Control)radio), (Title: "Funkgeräte", Page: (Control)radioPanel), (Title: "Kabine und Crew", Page: (Control)crewDesk),
             (Title: "Flugplanung", Page: (Control)planPage), (Title: "Flughäfen", Page: (Control)airportDesk),
-            (Title: "Rundflüge", Page: (Control)tours), (Title: "Logbuch", Page: (Control)logbook), (Title: "Einstellungen", Page: (Control)settingsPage), (Title: "Audio und PTT", Page: (Control)audioPage),
+            (Title: "Rundflüge", Page: (Control)tours), (Title: "Logbuch", Page: (Control)logbook), (Title: "Checklisten", Page: (Control)checklists), (Title: "Einstellungen", Page: (Control)settingsPage), (Title: "Audio und PTT", Page: (Control)audioPage),
             (Title: "Stimmen", Page: (Control)voicePage), (Title: "SimBrief", Page: (Control)profilePage) };
 
         foreach (var screen in screens)
@@ -394,6 +396,7 @@ internal sealed class FlightDesk : Form
         radio.UpdateRadios(simulator.Radios);
         overview.UpdateAircraft(simulator.Position);
         logbook.UpdateAircraft(simulator.Position);
+        checklists.UpdateAircraft(simulator.Position, radio.FlightState.Stage, radio.TakeoffCleared);
         tours.UpdateAircraft(simulator.Position);
         crewDesk.UpdateAircraft(simulator.Position, radio.FlightState);
         status.Text = simulator.Status;

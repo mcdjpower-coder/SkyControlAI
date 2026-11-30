@@ -91,3 +91,16 @@ Stationen am Abflugplatz und Ziel. Nach bestätigtem IFR-Readback nennt
 Delivery eine eindeutige Ground-Frequenz. Bei aktivem Copilot wird diese auf
 COM1 Standby vorbereitet, sofern Funkdaten verfügbar sind. Den Wechsel
 auf aktiv bestätigt der Pilot am Funkgerät.
+
+## Checklisten, Callouts und Logbuch
+
+Die Seite **Checklisten** liest allgemeine Simulations-Checklisten vor.
+Ein Klick auf **Checked** bestätigt den aktuellen Punkt. V1 und VR werden
+für den aktuellen Flug manuell aus den Flugzeugdaten übernommen. Der
+Copilot nutzt die angezeigte Fluggeschwindigkeit und die bestätigte
+Startfreigabe für diese beiden Rufe. Positive Rate und der Hinweis auf
+hohe Sinkrate basieren auf den SimConnect-Flugdaten.
+
+Die Landerate im Logbuch ist der zuletzt vor dem Bodenkontakt gemessene
+Wert der Vertikalgeschwindigkeit in ft/min. Ohne frischen Messwert bleibt
+das Feld leer. Ältere Einträge bleiben lesbar.

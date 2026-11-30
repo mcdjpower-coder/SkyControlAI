@@ -175,11 +175,28 @@ var started = DateTimeOffset.Parse("2026-11-29T12:00:00Z");
 Check(recorder.Observe(Sample(52.3, 13.5, true, 0), started) is null && !recorder.Active,
     "Logbook ignores ground-only sessions");
 recorder.Observe(Sample(52.3, 13.5, false, 130), started.AddSeconds(1));
-recorder.Observe(Sample(52.301, 13.5, false, 130), started.AddSeconds(3));
+var beforeLanding = Sample(52.301, 13.5, false, 130);
+recorder.Observe(beforeLanding with { Motion = beforeLanding.Motion! with { VerticalSpeedFpm = -234 } }, started.AddSeconds(3));
 Check(recorder.Observe(Sample(52.302, 13.5, true, 35), started.AddSeconds(4)) is null, "Logbook tolerates brief ground contact");
+var pilotCallouts = new PilotCallouts();
+var rollingCallout = new AircraftPosition(52.3, 13.5, 160,
+    new AircraftMotion(true, 135, 240, 0, 0, IndicatedAirspeedKt: 130));
+Check(pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).SequenceEqual(["V one"]) &&
+    !pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).Any(), "V1 uses indicated speed and calls once");
+rollingCallout = rollingCallout with { Motion = rollingCallout.Motion! with { IndicatedAirspeedKt = 135 } };
+Check(pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).SequenceEqual(["Rotate"]),
+    "Rotate uses the entered VR");
+var climbingCallout = rollingCallout with { Motion = rollingCallout.Motion! with {
+    OnGround = false, HeightAboveGroundFeet = 50, VerticalSpeedFpm = 450 } };
+Check(pilotCallouts.Observe(climbingCallout, FlightStage.EnRoute, 125, 135).SequenceEqual(["Positive rate"]),
+    "Positive rate follows an observed takeoff roll");
+var approachCallout = climbingCallout with { Motion = climbingCallout.Motion! with {
+    HeightAboveGroundFeet = 550, VerticalSpeedFpm = -1500 } };
+Check(pilotCallouts.Observe(approachCallout, FlightStage.Arrival, 0, 0).Single().Contains("sink rate") &&
+    !pilotCallouts.Observe(approachCallout, FlightStage.Arrival, 0, 0).Any(), "High sink rate warning is latched on final");
 var completed = recorder.Observe(Sample(52.302, 13.5, true, 20), started.AddSeconds(12));
 Check(completed is { Landed: true, Callsign: "DLH300", DistanceNm: > 0 } &&
-    completed.AirTime == TimeSpan.FromSeconds(2), "Logbook closes with observed flight metrics after landing");
+    completed.AirTime == TimeSpan.FromSeconds(2) && completed.LandingRateFpm == -234, "Logbook closes with observed flight metrics after landing");
 recorder.Observe(Sample(52.3, 13.5, false, 140), started.AddSeconds(20));
 Check(recorder.Finish(started.AddSeconds(22)) is { Landed: false } &&
     recorder.Observe(Sample(52.31, 13.5, false, 140), started.AddSeconds(23)) is null && !recorder.Active,
