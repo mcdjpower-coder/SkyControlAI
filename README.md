@@ -130,7 +130,7 @@ Tankinhalt nicht.
 ## Flugkarte
 
 Die Flugübersicht zeichnet die SimBrief-Strecke und GPS-Spur auf einer
-lokalen Natural-Earth-Karte. Flughäfen und Pisten, MSFS-Verkehr und Ortsnamen
+lokalen Natural-Earth-Karte. Flughäfen und Pisten sowie Ortsnamen
 lassen sich einzeln einblenden. Die Pisten erscheinen beim Hineinzoomen.
 Ein Klick auf einen Flughafen lädt dessen METAR. Die Taste **Flugzeug**
 zentriert die Karte auf die Live-Position.
@@ -147,6 +147,4 @@ werden bei Bedarf aus dem öffentlichen Mapzen-Terrain-Datensatz auf AWS
 geladen. Pisten werden aus den Flughafen-Daten darüber gezeichnet.
 Ziehen mit der linken Maustaste dreht die Ansicht.
 
-Verkehrsmarker auf der 2D-Karte zeigen die von SimConnect gelieferten
-ATC-Rufzeichen. Ein Klick zeigt die Modellbezeichnung und Position.
-Bei fehlendem Rufzeichen erscheint die Objekt-ID.
+Die aktuelle SimConnect-Abfrage liefert keine verlässliche Spieleridentität. Die Karte zeigt diesen Status und blendet gemischte Simulatorziele aus. Die separat schaltbaren Funkhinweise verwenden weiterhin die MSFS-Verkehrsdaten.

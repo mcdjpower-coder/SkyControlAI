@@ -400,7 +400,6 @@ internal sealed class FlightDesk : Form
         drawer.UpdateRadios(simulator.Radios);
         radio.UpdateRadios(simulator.Radios);
         overview.UpdateAircraft(simulator.Position);
-        overview.UpdateTraffic(simulator.NearbyTraffic, simulator.TrafficStatus);
         logbook.UpdateAircraft(simulator.Position);
         checklists.UpdateAircraft(simulator.Position, radio.FlightState.Stage, radio.TakeoffCleared);
         tours.UpdateAircraft(simulator.Position);

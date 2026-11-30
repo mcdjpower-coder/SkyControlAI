@@ -8,8 +8,6 @@ internal sealed class Simulator : IDisposable
     private const uint TrafficRadiusMeters = 55_560;
     private const uint AircraftObjectType = 2;
     private bool confirmed, trafficAvailable;
-    public string TrafficStatus => !confirmed ? "warte auf MSFS"
-        : !trafficAvailable ? "SimConnect-Abfrage nicht verfügbar" : $"30 NM · {traffic.Count} Ziele";
     private DateTimeOffset nextTrafficRequest;
     private uint? ownObjectId;
     private readonly Dictionary<uint, (TrafficAircraft Target, DateTimeOffset Seen)> traffic = new();

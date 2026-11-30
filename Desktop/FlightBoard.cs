@@ -21,12 +21,6 @@ internal sealed class FlightBoard : UserControl
         this.airports = airports;
         terrain = new TerrainMap(airports) { Dock = DockStyle.Fill, Visible = false };
         plot = new TrackPlot(airports) { Dock = DockStyle.Fill, AccessibleName = "Interaktive Flugkarte" };
-        plot.TrafficSelected += target =>
-        {
-            selectedAirport = null;
-            string altitude = target.OnGround ? "am Boden" : $"{target.AltitudeFeet:0} ft";
-            airportDetail.Text = $"{target.Label} · {target.Model ?? "Flugzeugtyp nicht gemeldet"} · {altitude} · {target.Latitude:F4}°, {target.Longitude:F4}°";
-        };
         plot.AirportSelected += async airport =>
         {
             selectedAirport = airport.Code;
@@ -103,7 +97,6 @@ internal sealed class FlightBoard : UserControl
         };
         footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
-            Layer("Verkehr", value => plot.ShowTraffic = value),
             Layer("Orte", value => plot.ShowCities = value)]);
         grid.Controls.Add(footer, 0, 2);
         var info = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
@@ -124,7 +117,6 @@ internal sealed class FlightBoard : UserControl
         plot.SetPlan(airports?.Find(plan.Departure), destination, plan.Fixes);
     }
 
-    public void UpdateTraffic(IEnumerable<TrafficAircraft> traffic, string status) => plot.SetTraffic(traffic, status);
     public void UpdateAircraft(AircraftPosition? aircraft)
     {
         latest = aircraft;
@@ -154,16 +146,10 @@ internal sealed class FlightBoard : UserControl
         private readonly AirportDirectory? airports;
         private readonly Airport[] mapAirports;
         private readonly List<(Airport Airport, PointF Point)> airportMarkers = [];
-        private readonly List<(TrafficAircraft Target, PointF Point)> trafficMarkers = [];
-        private uint? selectedTraffic;
-        public event Action<TrafficAircraft>? TrafficSelected;
-        private TrafficAircraft[] traffic = [];
-        private string trafficStatus = "warte auf MSFS";
         private Point mouseDown;
         private bool moved;
         private PointF? lastAircraftPoint;
         public bool ShowAirports { get; set; } = true;
-        public bool ShowTraffic { get; set; } = true;
         public bool ShowCities { get; set; } = true;
         public event Action<Airport>? AirportSelected;
 
@@ -176,15 +162,6 @@ internal sealed class FlightBoard : UserControl
             SetStyle(ControlStyles.Selectable, true);
             BackColor = DeskTheme.Terminal;
             ResizeRedraw = true;
-        }
-
-        public void SetTraffic(IEnumerable<TrafficAircraft> sample, string status)
-        {
-            var next = sample.ToArray();
-            if (trafficStatus == status && traffic.SequenceEqual(next)) return;
-            trafficStatus = status;
-            traffic = next;
-            if (Visible && ShowTraffic) Invalidate();
         }
 
         public void CenterAircraft()
@@ -256,16 +233,6 @@ internal sealed class FlightBoard : UserControl
             if (e.Button != MouseButtons.Left || dragFrom is null) return;
             Capture = false;
             if (moved) return;
-            var target = trafficMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
-            if (target.Target is not null && DistanceSquared(target.Point, e.Location) <= 81)
-            {
-                selectedTraffic = target.Target.Id;
-                TrafficSelected?.Invoke(target.Target);
-                Invalidate();
-                return;
-            }
-            selectedTraffic = null;
-            Invalidate();
             var hit = airportMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
             if (hit.Airport is not null && DistanceSquared(hit.Point, e.Location) <= 100)
                 AirportSelected?.Invoke(hit.Airport);
@@ -306,7 +273,6 @@ internal sealed class FlightBoard : UserControl
         {
             base.OnPaint(e);
             airportMarkers.Clear();
-            trafficMarkers.Clear();
             lastAircraftPoint = null;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -440,32 +406,7 @@ internal sealed class FlightBoard : UserControl
                 g.DrawLines(trailGlow, trailPoints);
                 g.DrawLines(stroke, trailPoints);
             }
-            if (ShowTraffic)
-            {
-                using var trafficStroke = new Pen(Color.FromArgb(250, 184, 101), 1.4f);
-                using var trafficText = new SolidBrush(trafficStroke.Color);
-                int visible = 0;
-                var labelCells = new HashSet<(int X, int Y)>();
-                foreach (var target in traffic)
-                {
-                    var mark = Point(target.Latitude, target.Longitude);
-                    if (!area.Contains((int)mark.X, (int)mark.Y)) continue;
-                    visible++;
-                    trafficMarkers.Add((target, mark));
-                    g.DrawPolygon(trafficStroke, [new PointF(mark.X, mark.Y - 5), new PointF(mark.X + 5, mark.Y),
-                        new PointF(mark.X, mark.Y + 5), new PointF(mark.X - 5, mark.Y)]);
-                    bool selected = target.Id == selectedTraffic;
-                    if (selected)
-                        g.DrawEllipse(trafficStroke, mark.X - 9, mark.Y - 9, 18, 18);
-                    var cell = ((int)mark.X / 120, (int)mark.Y / 26);
-                    if (selected || (target.Callsign is not null || !target.OnGround) && labelCells.Add(cell))
-                    {
-                        string altitude = target.OnGround ? "GND" : $"{target.AltitudeFeet:0} ft";
-                        g.DrawString($"{target.Label} · {altitude}", small, trafficText, mark.X + 7, mark.Y - 8);
-                    }
-                }
-                g.DrawString($"MSFS-Verkehr · {trafficStatus} · {visible} im Ausschnitt", small, trafficText, 30, Height - 21);
-            }
+            g.DrawString("MSFS-Spieler · Spielerdaten derzeit nicht verfügbar", small, muted, 30, Height - 21);
             double lengthNm = Math.Pow(10, Math.Floor(Math.Log10(7500 / scale)));
             float lengthPx = (float)(lengthNm * scale / 60);
             using (var scalePen = new Pen(DeskTheme.Muted))
