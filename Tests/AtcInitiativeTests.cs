@@ -44,6 +44,7 @@ internal static class AtcInitiativeTests
         session.Receive("request IFR clearance");
         session.Receive("cleared to EDDF as filed, DLH300");
         Check(session.Phase == RadioPhase.ClearanceAcknowledged, "IFR clearance acknowledged by the pilot");
+        Check(session.TakeInitiative(At(39), readyForPushback: false) is null, "ATC waits for boarding and ground services");
         Check(session.TakeInitiative(At(40)) is null, "ATC gives the crew time to ask for pushback first");
         var push = session.TakeInitiative(At(54));
         Check(push is { Controller: "EDDB Ground" } && push.Message.Contains("pushback and start-up approved") &&

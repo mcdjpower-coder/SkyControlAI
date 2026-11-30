@@ -19,8 +19,8 @@ public sealed class RadioSession
     public RadioReply? TakeSurfaceNotice() =>
         plan is null ? null : operations.TakeSurfaceNotice(plan, rules, Phase, DepartureAuthorized);
     /// <summary>Der ATC gibt von sich aus Infos und Anweisungen (statt nur zu antworten).</summary>
-    public RadioReply? TakeInitiative(DateTimeOffset now) =>
-        plan is null ? null : operations.TakeInitiative(plan, rules, Phase, DepartureAuthorized, now);
+    public RadioReply? TakeInitiative(DateTimeOffset now, bool readyForPushback = true) =>
+        plan is null ? null : operations.TakeInitiative(plan, rules, Phase, DepartureAuthorized, now, readyForPushback);
     public double InitiativeDelaySeconds { get => operations.InitiativeDelaySeconds; set => operations.InitiativeDelaySeconds = Math.Max(0, value); }
     public bool DepartureCleared => DepartureAuthorized;
     public bool TakeoffCleared => operations.TakeoffCleared;

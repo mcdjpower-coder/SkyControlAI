@@ -256,7 +256,7 @@ internal sealed class FlightOperations
     /// Radarkontakt, Sinkflug, Anflug, Landefreigabe und Pistenverlassen. Jede Meldung erst, wenn Pilot oder Copilot
     /// nach <see cref="InitiativeDelaySeconds"/> nicht selbst gerufen haben. Es werden nur Daten genannt, die der Simulator liefert.
     /// </summary>
-    public RadioReply? TakeInitiative(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized, DateTimeOffset now)
+    public RadioReply? TakeInitiative(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized, DateTimeOffset now, bool readyForPushback)
     {
         TrackMotion(now);
         if (position?.Motion is not { } motion || Situation.Stage == FlightStage.Unavailable) return null;
@@ -291,7 +291,7 @@ internal sealed class FlightOperations
                 ? Say("info", $"{dep} Delivery", $"{wind}{inUse}. Request IFR clearance when ready.")
                 : Say("info", $"{dep} Tower", $"{wind}{inUse}. Request VFR departure when ready.");
         }
-        if (Ready("pushback", Situation.Stage == FlightStage.Parked && atDeparture && departureAuthorized && !pushback && !taxiInstructions && !takeoff, delay))
+        if (Ready("pushback", readyForPushback && Situation.Stage == FlightStage.Parked && atDeparture && departureAuthorized && !pushback && !taxiInstructions && !takeoff, delay))
         {
             pushback = sentGroundNotice = true;
             string expect = runway.Length > 0 ? $" Expect runway {runway}." : "";

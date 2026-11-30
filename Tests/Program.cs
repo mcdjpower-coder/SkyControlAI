@@ -12,6 +12,12 @@ static void Check(bool condition, string name)
 static FlightPlan Parse(string xml) => SimBrief.Parse(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
 
 var manual = new FlightPlan(" eddb ", "eddf", "dlh300", " DCT ");
+var ownTraffic = new AircraftPosition(0, 0, 5000, new AircraftMotion(false, 180, 0, 0, 0));
+Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5500), new(2, 0.01, 0, 9000)]) is
+    { Clock: 3, RelativeAltitude: 500, Target.Id: 1 }, "Traffic filters altitude and announces the relative clock position");
+Check(TrafficAdvisory.Find(ownTraffic with { Motion = ownTraffic.Motion! with { OnGround = true } },
+    [new(1, 0, 0.05, 5500)]) is null, "Traffic stays quiet on the ground");
+
 var atis = AtisReport.Compose("EDDF", "METAR EDDF 300650Z AUTO VRB02KT 3600 BR OVC004 01/01 Q1030 TEMPO 6000");
 Check(atis is not null && atis.Contains("information Golf") && atis.Contains("Wind variable at 2 knots") &&
     atis.Contains("Visibility 3600 meters") && atis.Contains("Overcast at 400 feet") &&

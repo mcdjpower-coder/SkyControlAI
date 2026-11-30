@@ -120,6 +120,8 @@ internal sealed class FlightDesk : Form
         settingsPage.Controls.Add(Caption("Wetter, Freigabe, Pushback (nach dem Boarding), Rollen, Erstkontakt, Sinkflug, Anflug und Final.\nDazu Navigations-, Beacon-, Roll-, Strobe- und Landelicht nach Flugphase.", 10));
         settingsPage.Controls.Add(Caption("ATC", 14));
         settingsPage.Controls.Add(atcInitiative);
+        var trafficNotices = new CheckBox { Text = "MSFS-Verkehrshinweise", Checked = preferences.Current.TrafficAdvisories, AutoSize = true };
+        settingsPage.Controls.Add(trafficNotices);
         settingsPage.Controls.Add(Caption("Wind und Piste, Pushback, Rollen, Rollhalt, Radarkontakt, Sinkflug, Anflug, Landefreigabe\nund Pistenverlassen, wenn Pilot und Copilot nicht selbst rufen.", 10));
         settingsPage.Controls.Add(Caption("Weitere Einstellungen", 14));
         foreach (var (label, target) in new[] { ("Audio und PTT", (Control)audioPage), ("Stimmen", (Control)voicePage),
@@ -134,7 +136,8 @@ internal sealed class FlightDesk : Form
         void SaveSettings()
         {
             bool saved = preferences.Update(current => current with {
-                CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked, AtcInitiative = atcInitiative.Checked
+                CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked, AtcInitiative = atcInitiative.Checked,
+                TrafficAdvisories = trafficNotices.Checked
             });
             settingsError.Text = preferences.Error ?? "";
             if (saved) crewDesk.ApplySettings(preferences.Current);
@@ -143,6 +146,7 @@ internal sealed class FlightDesk : Form
         crewLanguage.SelectedIndexChanged += (_, _) => SaveSettings();
         autoCopilot.CheckedChanged += (_, _) => SaveSettings();
         atcInitiative.CheckedChanged += (_, _) => SaveSettings();
+        trafficNotices.CheckedChanged += (_, _) => SaveSettings();
         airportDesk = new AirportDesk(airports, lifetime.Token) { Dock = DockStyle.Fill };
         logbook = new LogbookDesk(Path.Combine(Path.GetDirectoryName(GetSettingsPath())!, "flights.jsonl")) { Dock = DockStyle.Fill };
         checklists = new ChecklistDesk(radio.SpeakCrewAsync, lifetime.Token, preferences) { Dock = DockStyle.Fill };
@@ -390,6 +394,7 @@ internal sealed class FlightDesk : Form
     {
         simulator.Poll();
         radio.UpdateAircraft(simulator.Position);
+        if (preferences.Current.TrafficAdvisories) radio.UpdateTraffic(simulator.Position, simulator.NearbyTraffic);
         ApplyCopilotLights();
         radioPanel.UpdateState(simulator.Radios);
         drawer.UpdateRadios(simulator.Radios);
@@ -414,6 +419,9 @@ internal sealed class FlightDesk : Form
 
     private static string GetSettingsPath()
     {
+        string? installedProfile = Environment.GetEnvironmentVariable("SKYCONTROL_PROFILE_DIR");
+        if (Path.IsPathFullyQualified(installedProfile ?? ""))
+            return Path.Combine(installedProfile!, "preferences.json");
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
             if (File.Exists(Path.Combine(directory.FullName, "Desktop", "Desktop.csproj")))

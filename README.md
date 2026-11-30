@@ -104,3 +104,25 @@ hohe Sinkrate basieren auf den SimConnect-Flugdaten.
 Die Landerate im Logbuch ist der zuletzt vor dem Bodenkontakt gemessene
 Wert der Vertikalgeschwindigkeit in ft/min. Ohne frischen Messwert bleibt
 das Feld leer. Ältere Einträge bleiben lesbar.
+
+## Installation und manuelle Updates
+
+Ein Self-contained-Windows-Build lässt sich mit
+`Install-SkyControl.ps1 -Source <Publish-Ordner> -Destination "D:\SkyControl AI"`
+installieren. Für ein Update das Skript mit dem neuen Publish-Ordner und
+demselben Ziel ausführen. Programmversionen werden getrennt kopiert. Nach
+erfolgreicher Prüfung zeigt die Startdatei auf die neue Kopie. `-ImportProfile`
+übernimmt bei Bedarf vorhandene Einstellungen, PTT und Logbuch, solange
+die entsprechenden Dateien im Ziel noch fehlen.
+
+## Verkehr und Bodenservice
+
+MSFS-Verkehrshinweise sind unter Einstellungen schaltbar und verwenden
+nur die von SimConnect gelieferten Flugzeuge. Entfernung, relative Höhe
+und Uhrzeigerposition beruhen auf der aktuellen Live-Position.
+
+Catering, Betankung und Gepäck lassen sich am Abflugplatz unter
+**Kabine und Crew** als zeitgesteuerte Simulationsabläufe starten. Während
+ein Bodenservice oder Boarding läuft, warten ATC- und Copilot-Automatik
+mit dem Pushback. Der Bodenservice verändert Simulatorbeladung und
+Tankinhalt nicht.

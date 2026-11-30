@@ -20,11 +20,21 @@ internal sealed class CrewDesk : Panel
     };
     private FlightSituation situation = new(FlightStage.Unavailable, null, null, null, null);
     private bool hasPlan, speaking;
+    private FlightPlan? activePlan;
+    private readonly Dictionary<Button, DateTimeOffset> groundServices = new();
+    private readonly List<Button> groundServiceButtons = [];
+    private readonly Label groundStatus = DeskTheme.Label("", 10, false, DeskTheme.Muted);
+    private static readonly (string Name, int Minutes, string English)[] Services =
+    [
+        ("Catering", 3, "Catering"),
+        ("Betankung", 5, "Refueling"),
+        ("Gepäck", 4, "Baggage loading")
+    ];
     private bool crewEnabled = true;
     private CancellationTokenSource? currentSpeech;
 
     /// <summary>false, solange das Boarding läuft. Ohne aktive Crew oder ohne gestartetes Boarding ist der Copilot sofort bereit.</summary>
-    public bool ReadyForPushback => !crewEnabled || crew.Boarding != BoardingState.Boarding;
+    public bool ReadyForPushback => groundServices.Count == 0 && (!crewEnabled || crew.Boarding != BoardingState.Boarding);
 
     public void ApplySettings(UserPreferences settings)
     {
@@ -48,6 +58,7 @@ internal sealed class CrewDesk : Panel
         reset.Click += (_, _) =>
         {
             crew.Reset();
+            groundServices.Clear();
             queue.Clear();
             log.Clear();
             RefreshState(DateTimeOffset.UtcNow);
@@ -64,7 +75,23 @@ internal sealed class CrewDesk : Panel
         var top = new FlowLayoutPanel {
             Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(22, 18, 20, 0)
         };
-        top.Controls.AddRange([title, hint, options, buttons, state, progress]);
+        var serviceRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
+        foreach (var service in Services)
+        {
+            var button = new Button { Text = service.Name, AutoSize = true, Tag = service };
+            button.Click += (_, _) =>
+            {
+                if (!CanStartGroundService() || groundServices.ContainsKey(button)) return;
+                var now = DateTimeOffset.UtcNow;
+                groundServices.Add(button, now.AddMinutes(service.Minutes));
+                GroundAnnouncement(service.Name, service.English, complete: false);
+                RefreshState(now);
+            };
+            groundServiceButtons.Add(button);
+            serviceRow.Controls.Add(button);
+        }
+        top.Controls.AddRange([title, hint, options, buttons, state, progress,
+            DeskTheme.Label("Bodenservice · Simulation", 12, true), serviceRow, groundStatus]);
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -79,6 +106,9 @@ internal sealed class CrewDesk : Panel
 
     public void SetPlan(FlightPlan plan)
     {
+        if (activePlan is null || activePlan.Callsign != plan.Callsign || activePlan.Departure != plan.Departure ||
+            activePlan.Arrival != plan.Arrival) groundServices.Clear();
+        activePlan = plan;
         crew.SetPlan(plan);
         hasPlan = true;
         RefreshState(DateTimeOffset.UtcNow);
@@ -87,8 +117,18 @@ internal sealed class CrewDesk : Panel
     public void UpdateAircraft(AircraftPosition? aircraft, FlightSituation current)
     {
         situation = current;
-        if (!crewEnabled) return;
         var now = DateTimeOffset.UtcNow;
+        foreach (var entry in groundServices.Where(service => now >= service.Value).ToArray())
+        {
+            groundServices.Remove(entry.Key);
+            var service = ((string Name, int Minutes, string English))entry.Key.Tag!;
+            GroundAnnouncement(service.Name, service.English, complete: true);
+        }
+        if (!crewEnabled)
+        {
+            RefreshState(now);
+            return;
+        }
         foreach (var announcement in crew.Update(now, current, aircraft))
         {
             Append(announcement);
@@ -120,7 +160,12 @@ internal sealed class CrewDesk : Panel
 
     private void RefreshState(DateTimeOffset now)
     {
-        start.Enabled = crewEnabled && hasPlan && crew.Boarding == BoardingState.NotStarted;
+        start.Enabled = crewEnabled && CanStartGroundService() && groundServices.Count == 0 &&
+            crew.Boarding == BoardingState.NotStarted;
+        foreach (var button in groundServiceButtons)
+            button.Enabled = CanStartGroundService() && !groundServices.ContainsKey(button);
+        groundStatus.Text = groundServices.Count == 0 ? "Kein Bodenservice aktiv" :
+            string.Join(" · ", groundServices.Select(service => $"{service.Key.Text} {(service.Value - now).TotalMinutes:0.0} Min."));
         progress.Value = crew.BoardingProgress(now);
         string text = !crewEnabled ? "Kabinencrew ausgeschaltet" : !hasPlan ? "Warte auf Flugplan"
             : crew.Boarding switch
@@ -130,6 +175,20 @@ internal sealed class CrewDesk : Panel
                 _ => "Boarding bereit"
             };
         if (state.Text != text) state.Text = text;
+    }
+
+    private bool CanStartGroundService() => activePlan is { } plan && situation.Stage == FlightStage.Parked &&
+        situation.AirportCode == plan.Departure && crew.Boarding == BoardingState.NotStarted;
+
+    private void GroundAnnouncement(string name, string english, bool complete)
+    {
+        bool german = crew.Language == CrewLanguage.German;
+        string message = german ? $"{name} {(complete ? "abgeschlossen" : "gestartet")}." :
+            $"{english} {(complete ? "complete" : "started")}.";
+        Write($"{DateTime.Now:HH:mm}  Bodencrew", message, DeskTheme.Signal);
+        if (!crewEnabled) return;
+        queue.Enqueue(new(CrewVoice.Purser, message));
+        if (!speaking) _ = SpeakQueueAsync();
     }
 
     private async Task SpeakQueueAsync()

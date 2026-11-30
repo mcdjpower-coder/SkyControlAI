@@ -33,6 +33,22 @@ internal sealed class RadioDesk : UserControl
         AccessibleName = "Funkspruch"
     };
     private bool weatherPending;
+    private DateTimeOffset trafficNextCall;
+    private uint? lastTrafficTarget;
+
+    public void UpdateTraffic(AircraftPosition? own, IEnumerable<TrafficAircraft> traffic)
+    {
+        if (TrafficAdvisory.Find(own, traffic) is not { } advisory)
+        {
+            lastTrafficTarget = null;
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        if (advisory.Target.Id == lastTrafficTarget || now < trafficNextCall) return;
+        lastTrafficTarget = advisory.Target.Id;
+        trafficNextCall = now.AddSeconds(20);
+        Reply("Verkehrshinweis · MSFS", advisory.Phrase);
+    }
     private readonly ListBox copilotRequests = new() {
         AccessibleName = "Copilot-Anfrage", IntegralHeight = false, Width = 260, Height = 142
     };
@@ -280,7 +296,7 @@ internal sealed class RadioDesk : UserControl
         if (preferences.Current.AtcInitiative)
         {
             // Der ATC meldet sich von selbst, wenn weder Pilot noch Copilot rechtzeitig rufen.
-            if (session.TakeInitiative(now) is { } initiative)
+            if (session.TakeInitiative(now, ReadyToDepart?.Invoke() ?? true) is { } initiative)
             {
                 Reply(initiative.Controller, initiative.Message);
                 RefreshCopilotOptions();
