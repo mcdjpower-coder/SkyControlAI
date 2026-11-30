@@ -10,6 +10,9 @@ internal sealed class FlightBoard : UserControl
     private readonly TrackPlot plot;
     private readonly TerrainMap terrain;
     private Airport? terrainAirport;
+    private CancellationTokenSource? surfaceRequest;
+    private AirportFeature[]? loadedSurface;
+    private (string Code, double Lat, double Lon)? loadedSurfaceCenter;
     private AircraftPosition? latest;
     private readonly WeatherClient weather = new();
     private readonly Label airportDetail = DeskTheme.Label("Flughafen auf der Karte anklicken, um das METAR zu sehen.", 10, false, DeskTheme.Muted);
@@ -21,6 +24,12 @@ internal sealed class FlightBoard : UserControl
         this.airports = airports;
         terrain = new TerrainMap(airports) { Dock = DockStyle.Fill, Visible = false };
         plot = new TrackPlot(airports) { Dock = DockStyle.Fill, AccessibleName = "Interaktive Flugkarte" };
+        plot.StandSelected += stand =>
+        {
+            selectedAirport = null;
+            var position = stand.Points[0];
+            airportDetail.Text = $"Standplatz {stand.Label ?? "ohne Kennung"} · {position.Latitude:F5}°, {position.Longitude:F5}°";
+        };
         plot.AirportSelected += async airport =>
         {
             selectedAirport = airport.Code;
@@ -79,24 +88,78 @@ internal sealed class FlightBoard : UserControl
         DeskTheme.Button(center);
         center.Click += (_, _) => { if (terrain.Visible) terrain.CenterAircraft(); else plot.CenterAircraft(); };
         var switchMap = new Button { Text = "3D-Gelände", AutoSize = true };
-        var airportFeatures = new Button { Text = "Flughafendetails", AutoSize = true, Visible = false };
+        var airportFeatures = new Button { Text = "Vorfeldkarte", AutoSize = true };
         DeskTheme.Button(airportFeatures);
-        airportFeatures.Click += async (_, _) => await terrain.ShowAirportFeaturesAsync();
+        airportFeatures.Click += async (_, _) =>
+        {
+            if (terrain.Visible)
+            {
+                await terrain.ShowAirportFeaturesAsync();
+                return;
+            }
+
+            if (plot.SurfaceMode)
+            {
+                surfaceRequest?.Cancel();
+                plot.ClearSurface();
+                airportFeatures.Text = "Vorfeldkarte";
+                airportDetail.Text = "";
+                return;
+            }
+
+            Airport? airport = FindMapAirport();
+            if (airport is null)
+            {
+                airportDetail.Text = "Flughafen auf der Karte auswählen oder SimConnect verbinden.";
+                return;
+            }
+            bool nearby = latest is { } current &&
+                AirportDirectory.DistanceNm(current.Latitude, current.Longitude, airport.Latitude, airport.Longitude) < 4;
+            var key = (airport.Code, nearby ? Math.Round(latest!.Latitude, 3) : airport.Latitude,
+                nearby ? Math.Round(latest!.Longitude, 3) : airport.Longitude);
+            plot.SetSurface(airport, key.Item2, key.Item3, []);
+            airportFeatures.Text = "Streckenkarte";
+            if (loadedSurfaceCenter == key && loadedSurface is { } previous)
+            {
+                plot.SetSurface(airport, key.Item2, key.Item3, previous, resetView: false);
+                airportDetail.Text = $"{airport.Code} · Vorfeldkarte";
+                return;
+            }
+
+            using var request = new CancellationTokenSource();
+            surfaceRequest = request;
+            selectedAirport = null;
+            airportDetail.Text = $"{airport.Code} · Vorfelddaten werden geladen …";
+            try
+            {
+                var surface = await AirportFeatures.LoadAsync(key.Item2, key.Item3, request.Token);
+                if (IsDisposed || request.IsCancellationRequested) return;
+                loadedSurfaceCenter = key;
+                loadedSurface = surface;
+                plot.SetSurface(airport, key.Item2, key.Item3, surface, resetView: false);
+                airportDetail.Text = surface.Length > 0 ? $"{airport.Code} · Standplatz anklicken" : $"{airport.Code} · Keine Vorfelddaten";
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Xml.XmlException or FormatException)
+            {
+                if (!IsDisposed && !request.IsCancellationRequested) airportDetail.Text = $"{airport.Code} · Vorfelddaten derzeit nicht verfügbar";
+            }
+            finally
+            {
+                if (ReferenceEquals(surfaceRequest, request)) surfaceRequest = null;
+            }
+        };
         DeskTheme.Button(switchMap);
         switchMap.Click += async (_, _) =>
         {
             bool showTerrain = !terrain.Visible;
             terrain.Visible = showTerrain;
             plot.Visible = !showTerrain;
-            airportFeatures.Visible = showTerrain;
+            airportFeatures.Text = showTerrain ? "Flughafendetails" : plot.SurfaceMode ? "Streckenkarte" : "Vorfeldkarte";
             switchMap.Text = showTerrain ? "2D-Flugkarte" : "3D-Gelände";
             if (!showTerrain) return;
             terrain.BringToFront();
-            var nearest = latest is { } position
-                ? airports?.MapAirports.Where(airport => airport.Type is "large_airport" or "medium_airport")
-                    .MinBy(airport => AirportDirectory.DistanceNm(position.Latitude, position.Longitude, airport.Latitude, airport.Longitude))
-                : null;
-            if ((terrainAirport ?? nearest ?? destination) is { } selected) await terrain.ShowAirportAsync(selected);
+            if (FindMapAirport() is { } selected) await terrain.ShowAirportAsync(selected);
         };
         footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap, airportFeatures,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
@@ -110,6 +173,21 @@ internal sealed class FlightBoard : UserControl
         info.Controls.Add(airportDetail, 0, 1);
         grid.Controls.Add(info, 0, 3);
         Controls.Add(grid);
+    }
+
+    private Airport? FindMapAirport()
+    {
+        if (terrainAirport is not null) return terrainAirport;
+        if (latest is not { } position) return destination;
+        return airports?.MapAirports.Where(airport => airport.Type is "large_airport" or "medium_airport")
+            .MinBy(airport => AirportDirectory.DistanceNm(position.Latitude, position.Longitude, airport.Latitude, airport.Longitude))
+            ?? destination;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) surfaceRequest?.Cancel();
+        base.Dispose(disposing);
     }
 
     public void SetPlan(FlightPlan plan, FlightRules rules)
@@ -155,6 +233,26 @@ internal sealed class FlightBoard : UserControl
         public bool ShowAirports { get; set; } = true;
         public bool ShowCities { get; set; } = true;
         public event Action<Airport>? AirportSelected;
+        public event Action<AirportFeature>? StandSelected;
+        private readonly List<(AirportFeature Stand, PointF Point)> standMarkers = [];
+        private (Airport Airport, double Lat, double Lon)? surfaceCenter;
+        private AirportFeature[] surface = [];
+        public bool SurfaceMode => surfaceCenter.HasValue;
+
+        public void SetSurface(Airport airport, double latitude, double longitude, AirportFeature[] features, bool resetView = true)
+        {
+            surfaceCenter = (airport, latitude, longitude);
+            surface = features;
+            if (resetView) Zoom(0);
+            else Invalidate();
+        }
+
+        public void ClearSurface()
+        {
+            surfaceCenter = null;
+            surface = [];
+            Zoom(0);
+        }
 
         public TrackPlot(AirportDirectory? airports)
         {
@@ -236,6 +334,12 @@ internal sealed class FlightBoard : UserControl
             if (e.Button != MouseButtons.Left || dragFrom is null) return;
             Capture = false;
             if (moved) return;
+            var stand = standMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
+            if (stand.Stand is not null && DistanceSquared(stand.Point, e.Location) <= 81)
+            {
+                StandSelected?.Invoke(stand.Stand);
+                return;
+            }
             var hit = airportMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
             if (hit.Airport is not null && DistanceSquared(hit.Point, e.Location) <= 100)
                 AirportSelected?.Invoke(hit.Airport);
@@ -276,6 +380,7 @@ internal sealed class FlightBoard : UserControl
         {
             base.OnPaint(e);
             airportMarkers.Clear();
+            standMarkers.Clear();
             lastAircraftPoint = null;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -289,7 +394,7 @@ internal sealed class FlightBoard : UserControl
             using var muted = new SolidBrush(DeskTheme.Muted);
             using var signal = new SolidBrush(DeskTheme.Signal);
             using var small = new Font("Consolas", 9);
-            var reference = departure?.Longitude ?? aircraft?.Longitude ?? arrival?.Longitude ?? 0d;
+            var reference = surfaceCenter?.Lon ?? departure?.Longitude ?? aircraft?.Longitude ?? arrival?.Longitude ?? 0d;
             var points = new List<(double Lat, double Lon)>(trail);
             if (departure is { } a) points.Add((a.Latitude, a.Longitude));
             if (arrival is { } b) points.Add((b.Latitude, b.Longitude));
@@ -305,13 +410,58 @@ internal sealed class FlightBoard : UserControl
             double minLat = points.Min(p => p.Lat), maxLat = points.Max(p => p.Lat);
             double minLon = points.Min(p => Wrap(p.Lon)), maxLon = points.Max(p => Wrap(p.Lon));
             double longitudeScale = Math.Max(.1, Math.Cos((minLat + maxLat) * Math.PI / 360));
-            double scale = Math.Min(Math.Max(Width - 145, 60) / Math.Max(2.4, (maxLon - minLon) * longitudeScale),
-                (Height - 90) / Math.Max(2.4, maxLat - minLat)) * zoom;
+            if (surfaceCenter is { } local)
+            {
+                minLon = maxLon = Wrap(local.Lon);
+                minLat = maxLat = local.Lat;
+                longitudeScale = Math.Max(.1, Math.Cos(local.Lat * Math.PI / 180));
+            }
+            double minimumSpan = SurfaceMode ? .032 : 2.4;
+            double scale = Math.Min(Math.Max(Width - 145, 60) / Math.Max(minimumSpan, (maxLon - minLon) * longitudeScale),
+                (Height - 90) / Math.Max(minimumSpan, maxLat - minLat)) * zoom;
             PointF Project(double lat, double normalizedLongitude) => new((float)(Width / 2.0 + pan.X + (normalizedLongitude - (minLon + maxLon) / 2) * longitudeScale * scale),
                 (float)((Height + 28) / 2.0 + pan.Y - (lat - (minLat + maxLat) / 2) * scale));
             PointF Point(double lat, double lon) => Project(lat, Wrap(lon));
             LandMap.Draw(g, Project, reference);
+            if (SurfaceMode && ShowAirports) PaintSurface();
             PaintReferenceFeatures();
+
+            void PaintSurface()
+            {
+                using var pavement = new SolidBrush(Color.FromArgb(38, 58, 71));
+                using var terminal = new SolidBrush(Color.FromArgb(68, 91, 107));
+                using var taxi = new Pen(Color.FromArgb(103, 214, 208), 1.3f);
+                using var standBrush = new SolidBrush(Color.FromArgb(139, 202, 252));
+                var labelCells = new HashSet<(int X, int Y)>();
+                foreach (var feature in surface.OrderBy(item => item.Kind == "apron" ? 0 : item.Kind == "parking_position" ? 2 : 1))
+                {
+                    var geometry = feature.Points.Select(p => Point(p.Latitude, p.Longitude)).ToArray();
+                    PointF label = geometry[geometry.Length / 2];
+                    switch (feature.Kind)
+                    {
+                        case "taxiway" or "taxilane":
+                            g.DrawLines(taxi, geometry);
+                            if (scale < 10000) continue;
+                            break;
+                        case "apron":
+                            g.FillPolygon(pavement, geometry);
+                            continue;
+                        case "terminal" or "hangar":
+                            g.FillPolygon(terminal, geometry);
+                            label = new PointF(geometry.Average(p => p.X), geometry.Average(p => p.Y));
+                            break;
+                        case "parking_position":
+                            if (!area.Contains((int)label.X, (int)label.Y) || scale < 9000) continue;
+                            g.FillEllipse(standBrush, label.X - 3, label.Y - 3, 6, 6);
+                            standMarkers.Add((feature, label));
+                            label = new PointF(label.X + 4, label.Y + 3);
+                            break;
+                    }
+                    if (feature.Label is { Length: > 0 } name && area.Contains((int)label.X, (int)label.Y) &&
+                        labelCells.Add(((int)label.X / 37, (int)label.Y / 18)))
+                        g.DrawString(name, small, feature.Kind == "parking_position" ? standBrush : light, label);
+                }
+            }
 
             void PaintReferenceFeatures()
             {
@@ -335,8 +485,10 @@ internal sealed class FlightBoard : UserControl
                     }
                     if (departure is { } from) DrawRunways(from);
                     if (arrival is { } to && to != departure) DrawRunways(to);
+                    if (surfaceCenter is { } localAirport && localAirport.Airport != departure && localAirport.Airport != arrival)
+                        DrawRunways(localAirport.Airport, drawOffscreenEnds: true);
 
-                    void DrawRunways(Airport airport)
+                    void DrawRunways(Airport airport, bool drawOffscreenEnds = false)
                     {
                         if (scale < 230 || airports is null) return;
                         var ends = airports.Runways(airport.Code);
@@ -349,7 +501,7 @@ internal sealed class FlightBoard : UserControl
                             var otherEnd = ends.FirstOrDefault(candidate => candidate.Designator == opposite);
                             if (otherEnd is null) continue;
                             PointF start = Point(end.Latitude, end.Longitude), finish = Point(otherEnd.Latitude, otherEnd.Longitude);
-                            if (!VisiblePoint(start) && !VisiblePoint(finish)) continue;
+                            if (!drawOffscreenEnds && !VisiblePoint(start) && !VisiblePoint(finish)) continue;
                             g.DrawLine(runwayStroke, start, finish);
                             if (scale >= 550)
                             {
@@ -370,13 +522,14 @@ internal sealed class FlightBoard : UserControl
                     }
                 }
             }
-            using (var grid = new Pen(Color.FromArgb(22, 0, 229, 255)))
+            using (var grid = new Pen(Color.FromArgb(SurfaceMode ? 7 : 22, 0, 229, 255)))
             {
                 for (int x = 0; x < Width; x += 48) g.DrawLine(grid, x, 0, x, Height);
                 for (int y = 0; y < Height; y += 48) g.DrawLine(grid, 0, y, Width, y);
             }
             DeskTheme.Brackets(g, new Rectangle(6, 6, Width - 13, Height - 13), DeskTheme.Accent);
-            g.DrawString("LIVE-KARTE · NATURAL EARTH", small, light, 30, 21);
+            g.DrawString(surfaceCenter is { } selected ? $"{selected.Airport.Code} · VORFELDKARTE" : "LIVE-KARTE · NATURAL EARTH",
+                small, light, 30, 21);
             g.DrawString(fixes.Count > 0 ? $"SimBrief-Route · {fixes.Count} Wegpunkte" : "GPS-Spur / Direktlinie", small, muted, 30, 41);
             if (aircraft is { } liveFix)
                 g.DrawString($"{liveFix.Latitude:F3}°  {liveFix.Longitude:F3}°", small, muted, 30, Height - 38);
@@ -385,13 +538,13 @@ internal sealed class FlightBoard : UserControl
             if (departure is { } origin) path.Add(Point(origin.Latitude, origin.Longitude));
             path.AddRange(fixes.Select(fix => Point(fix.Latitude, fix.Longitude)));
             if (arrival is { } destination) path.Add(Point(destination.Latitude, destination.Longitude));
-            if (path.Count > 1)
+            if (!SurfaceMode && path.Count > 1)
             {
                 using var planned = new Pen(DeskTheme.Signal, 2) { DashStyle = fixes.Count == 0 ? DashStyle.Dash : DashStyle.Solid };
                 g.DrawLines(planned, path.ToArray());
             }
             PointF? previousLabel = null;
-            foreach (var fix in fixes)
+            foreach (var fix in SurfaceMode ? Array.Empty<RouteFix>() : fixes)
             {
                 if (fix.Ident == departure?.Code || fix.Ident == arrival?.Code) continue;
                 var point = Point(fix.Latitude, fix.Longitude);
@@ -409,7 +562,8 @@ internal sealed class FlightBoard : UserControl
                 g.DrawLines(trailGlow, trailPoints);
                 g.DrawLines(stroke, trailPoints);
             }
-            g.DrawString("MSFS-Spieler · Spielerdaten derzeit nicht verfügbar", small, muted, 30, Height - 21);
+            g.DrawString(SurfaceMode ? "© OpenStreetMap contributors · Nahbereich" :
+                "MSFS-Spieler · Spielerdaten derzeit nicht verfügbar", small, muted, 30, Height - 21);
             double lengthNm = Math.Pow(10, Math.Floor(Math.Log10(7500 / scale)));
             float lengthPx = (float)(lengthNm * scale / 60);
             using (var scalePen = new Pen(DeskTheme.Muted))

@@ -261,13 +261,13 @@ internal sealed class TerrainMap : Control
             using var building = new SolidBrush(Color.FromArgb(188, 196, 191));
             using var wall = new SolidBrush(Color.FromArgb(94, 120, 119));
 
-            foreach (var feature in features.OrderBy(feature => feature.Kind == "apron" ? 0 : feature.Kind == "taxiway" ? 1 : 2))
+            foreach (var feature in features.Where(feature => feature.Kind != "parking_position").OrderBy(feature => feature.Kind == "apron" ? 0 : feature.Kind == "taxiway" ? 1 : 2))
             {
                 var projected = feature.Points.Select(point => Geographic(point.Latitude, point.Longitude, baseHeight + 2)).ToArray();
                 if (projected.Any(point => point is null)) continue;
                 var shape = projected.Select(point => point!.Value).ToArray();
                 if (feature.Kind == "apron") g.FillPolygon(apron, shape);
-                else if (feature.Kind == "taxiway") g.DrawLines(taxi, shape);
+                else if (feature.Kind is "taxiway" or "taxilane") g.DrawLines(taxi, shape);
                 else
                 {
                     float height = (float)(14 * heightScale);

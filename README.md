@@ -148,3 +148,11 @@ geladen. Pisten werden aus den Flughafen-Daten darüber gezeichnet.
 Das Mausrad zoomt, Ziehen links verschiebt und Ziehen rechts dreht die Ansicht. Mit **Flughafendetails** werden die in OpenStreetMap erfassten Rollwege, Vorfelder und Gebäude im Nahbereich des gewählten Flughafens geladen.
 
 Die aktuelle SimConnect-Abfrage liefert keine verlässliche Spieleridentität. Die Karte zeigt diesen Status und blendet gemischte Simulatorziele aus. Die separat schaltbaren Funkhinweise verwenden weiterhin die MSFS-Verkehrsdaten.
+
+
+Mit **Vorfeldkarte** zoomt die Flugübersicht zum gewählten Flughafen oder
+zum nächstgelegenen größeren Flughafen. Bei einer Live-Position am
+Flughafen wird der Nahbereich um das Flugzeug geladen. Beschriftungen und
+Standplatzpunkte erscheinen abhängig vom Zoom. Ein Klick auf einen
+Standplatz zeigt Kennung und Koordinaten. Mit **Streckenkarte** geht es zurück.
+Die Vorfeldgeometrie wird bei Bedarf aus OpenStreetMap geladen.
