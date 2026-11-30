@@ -157,3 +157,10 @@ zeichnet Flugroute und Vorfeld darüber. Beim Zoomen bleiben geladene
 Kacheln sichtbar, während die nächste Auflösung lädt. Die Kacheln werden lokal im Programmordner
 zwischengespeichert. Natural Earth bleibt als 2D-Grundlage verfügbar,
 wenn Online-Kacheln fehlen.
+
+
+Mit **Kartenfenster** lässt sich die Live-Karte neben dem Simulator
+öffnen. **Im Vordergrund** hält das separate Fenster sichtbar.
+**Flugzeug folgen** hält die Live-Position in der Mitte. Manuelles
+Verschieben löst die Zentrierung. Beim Andocken bleiben Kartenausschnitt
+und Ebenen erhalten.

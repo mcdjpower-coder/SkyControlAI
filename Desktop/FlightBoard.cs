@@ -8,6 +8,7 @@ internal sealed class FlightBoard : UserControl
     private readonly Label details = DeskTheme.Label("Flugplan in der Flugplanung anlegen oder aus SimBrief importieren.", 10, false, DeskTheme.Muted);
     private readonly Label telemetry = DeskTheme.Label("Warte auf Simulatordaten", 11, true);
     private readonly TrackPlot plot;
+    private Form? mapWindow;
     private Airport? selectedMapAirport;
     private CancellationTokenSource? surfaceRequest;
     private AirportFeature[]? loadedSurface;
@@ -43,12 +44,11 @@ internal sealed class FlightBoard : UserControl
                 if (!IsDisposed && selectedAirport == airport.Code) airportDetail.Text = $"{airport.Code} · METAR derzeit nicht verfügbar";
             }
         };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(24, 20, 24, 22) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(24, 20, 24, 22) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 110));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+
         var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         var title = DeskTheme.Label("Flugübersicht", 24, true);
         title.Location = new Point(0, 0);
@@ -66,16 +66,23 @@ internal sealed class FlightBoard : UserControl
         header.Resize += (_, _) => buttons.Location = new Point(header.Width - buttons.PreferredSize.Width, 0);
         grid.Controls.Add(header, 0, 0);
         var mapHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        mapHost.Controls.Add(plot);
+        var mapPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+            BackColor = DeskTheme.Canvas, ForeColor = DeskTheme.Text, Margin = Padding.Empty };
+        mapPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        mapPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        mapPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        mapPanel.Controls.Add(plot, 0, 0);
+        mapHost.Controls.Add(mapPanel);
         grid.Controls.Add(mapHost, 0, 1);
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(0, 4, 0, 4) };
         var zoomOut = new Button { Text = "−", Width = 34, AccessibleName = "Karte verkleinern" };
         var zoomIn = new Button { Text = "+", Width = 34, AccessibleName = "Karte vergrößern" };
         var fit = new Button { Text = "Einpassen", AutoSize = true };
         foreach (var button in new[] { zoomOut, zoomIn, fit }) DeskTheme.Button(button);
         zoomOut.Click += (_, _) => plot.Zoom(0.7);
         zoomIn.Click += (_, _) => plot.Zoom(1.4);
-        fit.Click += (_, _) => plot.Zoom(0);
+
         CheckBox Layer(string name, Action<bool> set)
         {
             var item = new CheckBox { Text = name, Checked = true, AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
@@ -85,6 +92,10 @@ internal sealed class FlightBoard : UserControl
         var center = new Button { Text = "Flugzeug", AutoSize = true, AccessibleName = "Karte auf Flugzeug zentrieren" };
         DeskTheme.Button(center);
         center.Click += (_, _) => plot.CenterAircraft();
+        var follow = new CheckBox { Text = "Flugzeug folgen", AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
+        follow.CheckedChanged += (_, _) => { plot.FollowAircraft = follow.Checked; plot.Invalidate(); };
+        plot.ManualPan += () => follow.Checked = false;
+        fit.Click += (_, _) => { follow.Checked = false; plot.Zoom(0); };
         var airportFeatures = new Button { Text = "Vorfeldkarte", AutoSize = true };
         DeskTheme.Button(airportFeatures);
         airportFeatures.Click += async (_, _) =>
@@ -140,17 +151,57 @@ internal sealed class FlightBoard : UserControl
                 if (ReferenceEquals(surfaceRequest, request)) surfaceRequest = null;
             }
         };
-        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, airportFeatures,
+        var detach = new Button { Text = "Kartenfenster", AutoSize = true };
+        var showWindow = new Button { Text = "Kartenfenster anzeigen", AutoSize = true, Visible = false, Location = new Point(18, 18) };
+        var keepAbove = new CheckBox { Text = "Im Vordergrund", AutoSize = true, Visible = false, Margin = new Padding(8, 8, 0, 0) };
+        DeskTheme.Button(detach);
+        DeskTheme.Button(showWindow);
+        mapHost.Controls.Add(showWindow);
+        keepAbove.CheckedChanged += (_, _) =>
+        {
+            if (mapWindow is { } window) window.TopMost = keepAbove.Checked;
+        };
+        showWindow.Click += (_, _) => mapWindow?.Activate();
+        detach.Click += (_, _) =>
+        {
+            if (mapWindow is { } open)
+            {
+                open.Close();
+                return;
+            }
+            var owner = FindForm();
+            if (owner is null) return;
+            var window = new Form { Text = "SkyControl · Live-Karte", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(690, 660), MinimumSize = new Size(470, 420), BackColor = DeskTheme.Canvas,
+                ForeColor = DeskTheme.Text, Padding = new Padding(12), ShowInTaskbar = false };
+            mapWindow = window;
+            window.Controls.Add(mapPanel);
+            showWindow.Visible = true;
+            detach.Text = "Andocken";
+            keepAbove.Visible = true;
+            window.TopMost = keepAbove.Checked;
+            window.FormClosing += (_, args) =>
+            {
+                mapWindow = null;
+                if (IsDisposed || Disposing || args.CloseReason is CloseReason.FormOwnerClosing or CloseReason.ApplicationExitCall) return;
+                mapHost.Controls.Add(mapPanel);
+                showWindow.Visible = false;
+                detach.Text = "Kartenfenster";
+                keepAbove.Visible = false;
+            };
+            window.Show(owner);
+        };
+        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, airportFeatures, detach, follow, keepAbove,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
             Layer("Orte", value => plot.ShowCities = value)]);
-        grid.Controls.Add(footer, 0, 2);
+        mapPanel.Controls.Add(footer, 0, 1);
         var info = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         info.Controls.Add(telemetry, 0, 0);
         airportDetail.AutoSize = false;
         airportDetail.Dock = DockStyle.Fill;
         airportDetail.AutoEllipsis = true;
         info.Controls.Add(airportDetail, 0, 1);
-        grid.Controls.Add(info, 0, 3);
+        mapPanel.Controls.Add(info, 0, 2);
         Controls.Add(grid);
     }
 
@@ -165,7 +216,11 @@ internal sealed class FlightBoard : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) surfaceRequest?.Cancel();
+        if (disposing)
+        {
+            surfaceRequest?.Cancel();
+            mapWindow?.Close();
+        }
         base.Dispose(disposing);
     }
 
@@ -210,6 +265,8 @@ internal sealed class FlightBoard : UserControl
         private bool moved;
         private PointF? lastAircraftPoint;
         public bool ShowAirports { get; set; } = true;
+        public bool FollowAircraft { get; set; }
+        public event Action? ManualPan;
         public bool ShowCities { get; set; } = true;
         public event Action<Airport>? AirportSelected;
         public event Action<AirportFeature>? StandSelected;
@@ -303,6 +360,7 @@ internal sealed class FlightBoard : UserControl
             base.OnMouseMove(e);
             if (dragFrom is not { } last) return;
             if (!moved && Math.Abs(e.X - mouseDown.X) + Math.Abs(e.Y - mouseDown.Y) < 4) return;
+            if (!moved && FollowAircraft) ManualPan?.Invoke();
             moved = true;
             pan = new PointF(pan.X + e.X - last.X, pan.Y + e.Y - last.Y);
             dragFrom = e.Location;
@@ -406,6 +464,9 @@ internal sealed class FlightBoard : UserControl
             double minimumSpan = SurfaceMode ? .032 : 2.4;
             double scale = Math.Min(Math.Max(Width - 145, 60) / Math.Max(minimumSpan, (maxLon - minLon) * longitudeScale),
                 (Height - 90) / Math.Max(minimumSpan, maxLat - minLat)) * zoom;
+            if (FollowAircraft && aircraft is { } followed)
+                pan = new PointF((float)(((minLon + maxLon) / 2 - Wrap(followed.Longitude)) * longitudeScale * scale),
+                    (float)((followed.Latitude - (minLat + maxLat) / 2) * scale - 14));
             PointF Project(double lat, double normalizedLongitude) => new((float)(Width / 2.0 + pan.X + (normalizedLongitude - (minLon + maxLon) / 2) * longitudeScale * scale),
                 (float)((Height + 28) / 2.0 + pan.Y - (lat - (minLat + maxLat) / 2) * scale));
             PointF Point(double lat, double lon) => Project(lat, Wrap(lon));
