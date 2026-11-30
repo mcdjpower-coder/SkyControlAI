@@ -8,6 +8,9 @@ internal sealed class FlightBoard : UserControl
     private readonly Label details = DeskTheme.Label("Flugplan in der Flugplanung anlegen oder aus SimBrief importieren.", 10, false, DeskTheme.Muted);
     private readonly Label telemetry = DeskTheme.Label("Warte auf Simulatordaten", 11, true);
     private readonly TrackPlot plot;
+    private readonly TerrainMap terrain;
+    private Airport? terrainAirport;
+    private AircraftPosition? latest;
     private readonly WeatherClient weather = new();
     private readonly Label airportDetail = DeskTheme.Label("Flughafen auf der Karte anklicken, um das METAR zu sehen.", 10, false, DeskTheme.Muted);
     private string? selectedAirport;
@@ -16,10 +19,18 @@ internal sealed class FlightBoard : UserControl
     public FlightBoard(AirportDirectory? airports, Action showPlan, Action showRadio)
     {
         this.airports = airports;
+        terrain = new TerrainMap(airports) { Dock = DockStyle.Fill, Visible = false };
         plot = new TrackPlot(airports) { Dock = DockStyle.Fill, AccessibleName = "Interaktive Flugkarte" };
+        plot.TrafficSelected += target =>
+        {
+            selectedAirport = null;
+            string altitude = target.OnGround ? "am Boden" : $"{target.AltitudeFeet:0} ft";
+            airportDetail.Text = $"{target.Label} · {target.Model ?? "Flugzeugtyp nicht gemeldet"} · {altitude} · {target.Latitude:F4}°, {target.Longitude:F4}°";
+        };
         plot.AirportSelected += async airport =>
         {
             selectedAirport = airport.Code;
+            terrainAirport = airport;
             airportDetail.Text = $"{airport.Code} · {airport.Name} · METAR wird geladen";
             try
             {
@@ -53,7 +64,9 @@ internal sealed class FlightBoard : UserControl
         header.Controls.AddRange([title, route, details, buttons]);
         header.Resize += (_, _) => buttons.Location = new Point(header.Width - buttons.PreferredSize.Width, 0);
         grid.Controls.Add(header, 0, 0);
-        grid.Controls.Add(plot, 0, 1);
+        var mapHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        mapHost.Controls.AddRange([terrain, plot]);
+        grid.Controls.Add(mapHost, 0, 1);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         var zoomOut = new Button { Text = "−", Width = 34, AccessibleName = "Karte verkleinern" };
         var zoomIn = new Button { Text = "+", Width = 34, AccessibleName = "Karte vergrößern" };
@@ -71,7 +84,24 @@ internal sealed class FlightBoard : UserControl
         var center = new Button { Text = "Flugzeug", AutoSize = true, AccessibleName = "Karte auf Flugzeug zentrieren" };
         DeskTheme.Button(center);
         center.Click += (_, _) => plot.CenterAircraft();
-        footer.Controls.AddRange([zoomOut, zoomIn, fit, center,
+        var switchMap = new Button { Text = "3D-Gelände", AutoSize = true };
+        DeskTheme.Button(switchMap);
+        switchMap.Click += async (_, _) =>
+        {
+            bool showTerrain = !terrain.Visible;
+            terrain.Visible = showTerrain;
+            plot.Visible = !showTerrain;
+            switchMap.Text = showTerrain ? "2D-Flugkarte" : "3D-Gelände";
+            zoomOut.Enabled = zoomIn.Enabled = fit.Enabled = center.Enabled = !showTerrain;
+            if (!showTerrain) return;
+            terrain.BringToFront();
+            var nearest = latest is { } position
+                ? airports?.MapAirports.Where(airport => airport.Type is "large_airport" or "medium_airport")
+                    .MinBy(airport => AirportDirectory.DistanceNm(position.Latitude, position.Longitude, airport.Latitude, airport.Longitude))
+                : null;
+            if ((terrainAirport ?? nearest ?? destination) is { } selected) await terrain.ShowAirportAsync(selected);
+        };
+        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
             Layer("Verkehr", value => plot.ShowTraffic = value),
             Layer("Orte", value => plot.ShowCities = value)]);
@@ -97,6 +127,8 @@ internal sealed class FlightBoard : UserControl
     public void UpdateTraffic(IEnumerable<TrafficAircraft> traffic, string status) => plot.SetTraffic(traffic, status);
     public void UpdateAircraft(AircraftPosition? aircraft)
     {
+        latest = aircraft;
+        terrain.UpdateAircraft(aircraft);
         plot.SetAircraft(aircraft);
         if (aircraft is null)
         {
@@ -122,6 +154,9 @@ internal sealed class FlightBoard : UserControl
         private readonly AirportDirectory? airports;
         private readonly Airport[] mapAirports;
         private readonly List<(Airport Airport, PointF Point)> airportMarkers = [];
+        private readonly List<(TrafficAircraft Target, PointF Point)> trafficMarkers = [];
+        private uint? selectedTraffic;
+        public event Action<TrafficAircraft>? TrafficSelected;
         private TrafficAircraft[] traffic = [];
         private string trafficStatus = "warte auf MSFS";
         private Point mouseDown;
@@ -221,6 +256,16 @@ internal sealed class FlightBoard : UserControl
             if (e.Button != MouseButtons.Left || dragFrom is null) return;
             Capture = false;
             if (moved) return;
+            var target = trafficMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
+            if (target.Target is not null && DistanceSquared(target.Point, e.Location) <= 81)
+            {
+                selectedTraffic = target.Target.Id;
+                TrafficSelected?.Invoke(target.Target);
+                Invalidate();
+                return;
+            }
+            selectedTraffic = null;
+            Invalidate();
             var hit = airportMarkers.OrderBy(marker => DistanceSquared(marker.Point, e.Location)).FirstOrDefault();
             if (hit.Airport is not null && DistanceSquared(hit.Point, e.Location) <= 100)
                 AirportSelected?.Invoke(hit.Airport);
@@ -261,6 +306,7 @@ internal sealed class FlightBoard : UserControl
         {
             base.OnPaint(e);
             airportMarkers.Clear();
+            trafficMarkers.Clear();
             lastAircraftPoint = null;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -399,14 +445,24 @@ internal sealed class FlightBoard : UserControl
                 using var trafficStroke = new Pen(Color.FromArgb(250, 184, 101), 1.4f);
                 using var trafficText = new SolidBrush(trafficStroke.Color);
                 int visible = 0;
+                var labelCells = new HashSet<(int X, int Y)>();
                 foreach (var target in traffic)
                 {
                     var mark = Point(target.Latitude, target.Longitude);
                     if (!area.Contains((int)mark.X, (int)mark.Y)) continue;
                     visible++;
+                    trafficMarkers.Add((target, mark));
                     g.DrawPolygon(trafficStroke, [new PointF(mark.X, mark.Y - 5), new PointF(mark.X + 5, mark.Y),
                         new PointF(mark.X, mark.Y + 5), new PointF(mark.X - 5, mark.Y)]);
-                    g.DrawString(target.OnGround ? "GND" : $"{target.AltitudeFeet:0} ft", small, trafficText, mark.X + 7, mark.Y - 8);
+                    bool selected = target.Id == selectedTraffic;
+                    if (selected)
+                        g.DrawEllipse(trafficStroke, mark.X - 9, mark.Y - 9, 18, 18);
+                    var cell = ((int)mark.X / 120, (int)mark.Y / 26);
+                    if (selected || (target.Callsign is not null || !target.OnGround) && labelCells.Add(cell))
+                    {
+                        string altitude = target.OnGround ? "GND" : $"{target.AltitudeFeet:0} ft";
+                        g.DrawString($"{target.Label} · {altitude}", small, trafficText, mark.X + 7, mark.Y - 8);
+                    }
                 }
                 g.DrawString($"MSFS-Verkehr · {trafficStatus} · {visible} im Ausschnitt", small, trafficText, 30, Height - 21);
             }

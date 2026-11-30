@@ -34,6 +34,17 @@ Check(TrafficAircraft.Decode(trafficPacket) is { Id: 23, OnGround: true },
 Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5000, OnGround: true)]) is null,
     "Ground targets are excluded from airborne voice advisories");
 
+var labelledPacket = new byte[360];
+trafficPacket.CopyTo(labelledPacket, 0);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(labelledPacket, 360);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(labelledPacket.AsSpan(36), 6);
+System.Text.Encoding.ASCII.GetBytes("DLH300").CopyTo(labelledPacket, 72);
+System.Text.Encoding.ASCII.GetBytes("Airbus A320").CopyTo(labelledPacket, 104);
+Check(TrafficAircraft.Decode(labelledPacket) is { Callsign: "DLH300", Model: "Airbus A320", OnGround: true },
+    "Traffic decodes the optional simulator callsign and model");
+Array.Clear(labelledPacket, 72, 288);
+Check(TrafficAircraft.Decode(labelledPacket)?.Label == "Ziel #23", "Missing simulator callsign uses the object ID");
+
 var atis = AtisReport.Compose("EDDF", "METAR EDDF 300650Z AUTO VRB02KT 3600 BR OVC004 01/01 Q1030 TEMPO 6000");
 Check(atis is not null && atis.Contains("information Golf") && atis.Contains("Wind variable at 2 knots") &&
     atis.Contains("Visibility 3600 meters") && atis.Contains("Overcast at 400 feet") &&

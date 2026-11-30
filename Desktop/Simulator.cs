@@ -89,9 +89,14 @@ internal sealed class Simulator : IDisposable
                         AddDefinition(connection, 4, "PLANE LONGITUDE", "degrees", 4, 0, uint.MaxValue) >= 0 &&
                         AddDefinition(connection, 4, "PLANE ALTITUDE", "feet", 4, 0, uint.MaxValue) >= 0 &&
                         AddDefinition(connection, 4, "SIM ON GROUND", "bool", 4, 0, uint.MaxValue) >= 0;
+                    if (trafficAvailable)
+                    {
+                        AddDefinition(connection, 4, "ATC ID", null, 6, 0, uint.MaxValue);
+                        AddDefinition(connection, 4, "TITLE", null, 9, 0, uint.MaxValue);
+                    }
                     Status = "SimConnect verbunden · warte auf Flugdaten";
                 }
-                if (id == 9 && size == 72)
+                if (id == 9 && size is 72 or 360)
                 {
                     var packet = new byte[size];
                     Marshal.Copy(data, packet, 0, packet.Length);
@@ -232,7 +237,7 @@ internal sealed class Simulator : IDisposable
     private static extern int Next(IntPtr handle, out IntPtr data, out uint size);
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", ExactSpelling = true, CharSet = CharSet.Ansi)]
-    private static extern int AddDefinition(IntPtr handle, uint definition, string name, string unit, uint type, float epsilon, uint datum);
+    private static extern int AddDefinition(IntPtr handle, uint definition, string name, string? unit, uint type, float epsilon, uint datum);
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject", ExactSpelling = true)]
     private static extern int Request(IntPtr handle, uint request, uint definition, uint obj, uint period, uint flags, uint origin, uint interval, uint limit);

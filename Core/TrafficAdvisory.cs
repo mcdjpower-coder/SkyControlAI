@@ -2,24 +2,37 @@ using System.Buffers.Binary;
 
 namespace SkyControl;
 
-public sealed record TrafficAircraft(uint Id, double Latitude, double Longitude, double AltitudeFeet, bool OnGround = false)
+public sealed record TrafficAircraft(uint Id, double Latitude, double Longitude, double AltitudeFeet, bool OnGround = false,
+    string? Callsign = null, string? Model = null)
 {
+    public string Label => Callsign ?? $"Ziel #{Id}";
+
+    private static string? Text(ReadOnlySpan<byte> field)
+    {
+        int end = field.IndexOf((byte)0);
+        string value = System.Text.Encoding.UTF8.GetString(end < 0 ? field : field[..end]).Trim();
+        return value.Length > 0 && value.All(character => !char.IsControl(character) && character != '\uFFFD')
+            ? value : null;
+    }
+
     public static TrafficAircraft? Decode(ReadOnlySpan<byte> packet)
     {
         const int packetSize = 72;
-        if (packet.Length < packetSize ||
-            BinaryPrimitives.ReadUInt32LittleEndian(packet) != packetSize ||
+        if (packet.Length < packetSize) return null;
+        uint size = BinaryPrimitives.ReadUInt32LittleEndian(packet);
+        int items = BinaryPrimitives.ReadInt32LittleEndian(packet[36..]);
+        if (size > packet.Length || (size, items) is not ((72, 4) or (360, 6)) ||
             BinaryPrimitives.ReadUInt32LittleEndian(packet[8..]) != 9 ||
             BinaryPrimitives.ReadUInt32LittleEndian(packet[12..]) != 4 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(packet[20..]) != 4 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(packet[36..]) != 4) return null;
+            BinaryPrimitives.ReadUInt32LittleEndian(packet[20..]) != 4) return null;
         double lat = BinaryPrimitives.ReadDoubleLittleEndian(packet[40..]);
         double lon = BinaryPrimitives.ReadDoubleLittleEndian(packet[48..]);
         double altitude = BinaryPrimitives.ReadDoubleLittleEndian(packet[56..]);
         double onGround = BinaryPrimitives.ReadDoubleLittleEndian(packet[64..]);
         return double.IsFinite(onGround) && double.IsFinite(lat) && double.IsFinite(lon) && double.IsFinite(altitude)
             && Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180
-            ? new(BinaryPrimitives.ReadUInt32LittleEndian(packet[16..]), lat, lon, altitude, onGround != 0) : null;
+            ? new(BinaryPrimitives.ReadUInt32LittleEndian(packet[16..]), lat, lon, altitude, onGround != 0,
+                items == 6 ? Text(packet.Slice(72, 32)) : null, items == 6 ? Text(packet.Slice(104, 256)) : null) : null;
     }
 }
 

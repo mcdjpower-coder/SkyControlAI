@@ -140,3 +140,13 @@ Optionale Dateien unter `Data/` aus Natural Earth Vector v5.1.2 (Ordner
 `ne_50m_admin_0_boundary_lines_land.geojson`, `ne_50m_lakes.geojson`
 und `ne_50m_populated_places_simple.geojson`. Ohne die detailreicheren
 Land- und Grenzdateien verwendet die Karte die vorhandenen 1:110m-Dateien.
+
+Mit **3D-Gelände** kann die Umgebung des zuletzt angeklickten, des
+nächstgelegenen oder des Zielflughafens betrachtet werden. Die Höhenkacheln
+werden bei Bedarf aus dem öffentlichen Mapzen-Terrain-Datensatz auf AWS
+geladen. Pisten werden aus den Flughafen-Daten darüber gezeichnet.
+Ziehen mit der linken Maustaste dreht die Ansicht.
+
+Verkehrsmarker auf der 2D-Karte zeigen die von SimConnect gelieferten
+ATC-Rufzeichen. Ein Klick zeigt die Modellbezeichnung und Position.
+Bei fehlendem Rufzeichen erscheint die Objekt-ID.
