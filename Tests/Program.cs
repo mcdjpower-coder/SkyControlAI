@@ -12,6 +12,21 @@ static void Check(bool condition, string name)
 static FlightPlan Parse(string xml) => SimBrief.Parse(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
 
 var manual = new FlightPlan(" eddb ", "eddf", "dlh300", " DCT ");
+var taxiA = new GroundPoint(50.04, 8.585);
+var taxiB = new GroundPoint(50.041, 8.585);
+var taxiC = new GroundPoint(50.042, 8.585);
+var taxiLong = new GroundPoint(50.041, 8.59);
+var taxiFar = new GroundPoint(50.08, 8.65);
+var taxiNetwork = new TaxiNetwork([[taxiA, taxiB, taxiC], [taxiA, taxiLong, taxiC], [taxiFar, new(50.081, 8.65)]]);
+Check(taxiNetwork.FindPath(taxiA, taxiC).SequenceEqual([taxiA, taxiB, taxiC]), "Taxi planner follows the shortest connected rollways");
+Check(taxiNetwork.FindPath(taxiA, taxiFar).Count == 0, "Taxi planner refuses disconnected ground routes");
+using (var pilotsDocument = System.Text.Json.JsonDocument.Parse("""
+    [{"callsign":"DLH901","latitude":50.1,"longitude":8.5,"altitude":3100,"name":"ignored"},
+     {"callsign":"BAD1","latitude":91,"longitude":8.5,"altitude":3100}, null]
+    """))
+    Check(VatsimTraffic.ReadPilots(pilotsDocument.RootElement).SequenceEqual([new NetworkPilot("DLH901", 50.1, 8.5, 3100)]),
+        "VATSIM layer keeps operational pilot fields and drops invalid targets");
+
 var ownTraffic = new AircraftPosition(0, 0, 5000, new AircraftMotion(false, 180, 0, 0, 0));
 Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5500), new(2, 0.01, 0, 9000)]) is
     { Clock: 3, RelativeAltitude: 500, Target.Id: 1 }, "Traffic filters altitude and announces the relative clock position");

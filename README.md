@@ -164,3 +164,12 @@ Mit **Kartenfenster** lässt sich die Live-Karte neben dem Simulator
 **Flugzeug folgen** hält die Live-Position in der Mitte. Manuelles
 Verschieben löst die Zentrierung. Beim Andocken bleiben Kartenausschnitt
 und Ebenen erhalten.
+
+
+In der **Vorfeldkarte** lässt sich ein Standplatz oder ein Ziel nahe einer
+Piste wählen. **Rollweg anzeigen** berechnet einen Vorschlag über die
+verbundenen OpenStreetMap-Rollwege im geladenen Ausschnitt. Dieser Pfad
+ist keine Roll- oder Pistenfreigabe. Bei einer Datenlücke erscheint eine
+Meldung anstelle einer geratenen Verbindung. **VATSIM-Piloten** zeigt
+Rufzeichen und Höhen aus dem öffentlichen VATSIM-Feed in einer eigenen,
+standardmäßig ausgeschalteten Ebene.

@@ -52,6 +52,7 @@ internal static class AirportFeatures
                 if ((long?)link.Attribute("ref") is { } id && nodes.TryGetValue(id, out var point))
                     points.Add(point);
             bool linear = kind is "taxiway" or "taxilane";
+            if (linear && points.Count != way.Elements("nd").Count()) continue;
             if (kind == "parking_position" && points.Count > 0)
             {
                 features.Add(new(kind, [points[0]], Name(way)));

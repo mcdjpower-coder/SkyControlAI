@@ -9,6 +9,14 @@ internal sealed class FlightBoard : UserControl
     private readonly Label telemetry = DeskTheme.Label("Warte auf Simulatordaten", 11, true);
     private readonly TrackPlot plot;
     private Form? mapWindow;
+    private readonly System.Windows.Forms.Timer vatsimRefresh = new() { Interval = 30000 };
+    private CancellationTokenSource? vatsimRequest;
+    private bool vatsimEnabled;
+    private TaxiNetwork? taxiNetwork;
+    private sealed record TaxiTarget(string Name, GroundPoint Position)
+    {
+        public override string ToString() => Name;
+    }
     private Airport? selectedMapAirport;
     private CancellationTokenSource? surfaceRequest;
     private AirportFeature[]? loadedSurface;
@@ -23,10 +31,49 @@ internal sealed class FlightBoard : UserControl
     {
         this.airports = airports;
         plot = new TrackPlot(airports) { Dock = DockStyle.Fill, AccessibleName = "Interaktive Flugkarte" };
+        var taxiTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155,
+            Visible = false, AccessibleName = "Rollziel" };
+        var taxiRoute = new Button { Text = "Rollweg anzeigen", AutoSize = true, Visible = false };
+        var clearRoute = new Button { Text = "Rollweg löschen", AutoSize = true, Visible = false };
+        DeskTheme.Button(taxiRoute);
+        DeskTheme.Button(clearRoute);
+        clearRoute.Click += (_, _) => { plot.SetTaxiRoute([]); airportDetail.Text = "Rollweg ausgeblendet"; };
+        taxiRoute.Click += (_, _) =>
+        {
+            if (latest?.Motion is not { OnGround: true } || taxiTarget.SelectedItem is not TaxiTarget target || taxiNetwork is null)
+            {
+                airportDetail.Text = "Rollziel auswählen und Live-Position am Boden abwarten.";
+                return;
+            }
+            var path = taxiNetwork.FindPath(new(latest.Latitude, latest.Longitude), target.Position);
+            plot.SetTaxiRoute(path);
+            airportDetail.Text = path.Count > 1 ? $"Rollvorschlag zu {target.Name} · keine ATC-Freigabe"
+                : "Kein durchgehender Rollweg in den geladenen Vorfelddaten.";
+        };
+
+        void SetTaxiTargets(Airport airport, AirportFeature[] features)
+        {
+            taxiNetwork = new TaxiNetwork(features.Where(feature => feature.Kind is "taxiway" or "taxilane")
+                .Select(feature => feature.Points.Select(point => new GroundPoint(point.Latitude, point.Longitude))));
+            var stands = features.Where(feature => feature.Kind == "parking_position" && !string.IsNullOrEmpty(feature.Label))
+                .GroupBy(feature => feature.Label, StringComparer.OrdinalIgnoreCase).Select(group => group.First())
+                .OrderBy(feature => feature.Label, StringComparer.OrdinalIgnoreCase)
+                .Select(feature => new TaxiTarget($"Stand {feature.Label}", new(feature.Points[0].Latitude, feature.Points[0].Longitude)));
+            var runways = (airports?.Runways(airport.Code) ?? [])
+                .Select(end => new TaxiTarget($"Nahe Piste {end.Designator}", new(end.Latitude, end.Longitude)));
+            taxiTarget.Items.Clear();
+            taxiTarget.Items.AddRange(runways.Concat(stands).ToArray());
+            taxiTarget.Visible = taxiRoute.Visible = clearRoute.Visible = taxiTarget.Items.Count > 0;
+            if (taxiTarget.Items.Count > 0) taxiTarget.SelectedIndex = 0;
+        }
+
         plot.StandSelected += stand =>
         {
             selectedAirport = null;
             var position = stand.Points[0];
+            string label = $"Stand {stand.Label}";
+            var existing = taxiTarget.Items.Cast<TaxiTarget>().FirstOrDefault(target => target.Name == label);
+            if (existing is not null) taxiTarget.SelectedItem = existing;
             airportDetail.Text = $"Standplatz {stand.Label ?? "ohne Kennung"} · {position.Latitude:F5}°, {position.Longitude:F5}°";
         };
         plot.AirportSelected += async airport =>
@@ -104,6 +151,9 @@ internal sealed class FlightBoard : UserControl
             {
                 surfaceRequest?.Cancel();
                 plot.ClearSurface();
+                plot.SetTaxiRoute([]);
+                taxiTarget.Visible = taxiRoute.Visible = clearRoute.Visible = false;
+                taxiNetwork = null;
                 airportFeatures.Text = "Vorfeldkarte";
                 airportDetail.Text = "";
                 return;
@@ -124,6 +174,7 @@ internal sealed class FlightBoard : UserControl
             if (loadedSurfaceCenter == key && loadedSurface is { } previous)
             {
                 plot.SetSurface(airport, key.Item2, key.Item3, previous, resetView: false);
+                SetTaxiTargets(airport, previous);
                 airportDetail.Text = $"{airport.Code} · Vorfeldkarte";
                 return;
             }
@@ -139,6 +190,7 @@ internal sealed class FlightBoard : UserControl
                 loadedSurfaceCenter = key;
                 loadedSurface = surface;
                 plot.SetSurface(airport, key.Item2, key.Item3, surface, resetView: false);
+                if (surface.Length > 0) SetTaxiTargets(airport, surface);
                 airportDetail.Text = surface.Length > 0 ? $"{airport.Code} · Standplatz anklicken" : $"{airport.Code} · Keine Vorfelddaten";
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -191,7 +243,23 @@ internal sealed class FlightBoard : UserControl
             };
             window.Show(owner);
         };
-        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, airportFeatures, detach, follow, keepAbove,
+        var online = new CheckBox { Text = "VATSIM-Piloten", AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
+        vatsimRefresh.Tick += async (_, _) => await RefreshPilotsAsync();
+        online.CheckedChanged += async (_, _) =>
+        {
+            vatsimEnabled = online.Checked;
+            if (!vatsimEnabled)
+            {
+                vatsimRefresh.Stop();
+                vatsimRequest?.Cancel();
+                plot.SetNetworkPilots([], null);
+                return;
+            }
+            vatsimRefresh.Start();
+            await RefreshPilotsAsync();
+        };
+        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, airportFeatures, detach, follow, keepAbove, online,
+            taxiTarget, taxiRoute, clearRoute,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
             Layer("Orte", value => plot.ShowCities = value)]);
         mapPanel.Controls.Add(footer, 0, 1);
@@ -203,6 +271,26 @@ internal sealed class FlightBoard : UserControl
         info.Controls.Add(airportDetail, 0, 1);
         mapPanel.Controls.Add(info, 0, 2);
         Controls.Add(grid);
+    }
+
+    private async Task RefreshPilotsAsync()
+    {
+        if (!vatsimEnabled || !plot.Visible || vatsimRequest is not null) return;
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        vatsimRequest = request;
+        try
+        {
+            var pilots = await VatsimTraffic.FetchAsync(request.Token);
+            if (!IsDisposed && vatsimEnabled && !request.IsCancellationRequested) plot.SetNetworkPilots(pilots, "VATSIM");
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            if (!IsDisposed && vatsimEnabled) plot.SetNetworkPilots([], "VATSIM · Daten derzeit nicht verfügbar");
+        }
+        finally
+        {
+            if (ReferenceEquals(vatsimRequest, request)) vatsimRequest = null;
+        }
     }
 
     private Airport? FindMapAirport()
@@ -219,6 +307,9 @@ internal sealed class FlightBoard : UserControl
         if (disposing)
         {
             surfaceRequest?.Cancel();
+            vatsimRefresh.Dispose();
+            vatsimEnabled = false;
+            vatsimRequest?.Cancel();
             mapWindow?.Close();
         }
         base.Dispose(disposing);
@@ -273,7 +364,23 @@ internal sealed class FlightBoard : UserControl
         private readonly List<(AirportFeature Stand, PointF Point)> standMarkers = [];
         private (Airport Airport, double Lat, double Lon)? surfaceCenter;
         private AirportFeature[] surface = [];
+        private IReadOnlyList<GroundPoint> taxiPath = [];
+        private IReadOnlyList<NetworkPilot> networkPilots = [];
+        private string? networkStatus;
         public bool SurfaceMode => surfaceCenter.HasValue;
+
+        public void SetTaxiRoute(IReadOnlyList<GroundPoint> path)
+        {
+            taxiPath = path;
+            Invalidate();
+        }
+
+        public void SetNetworkPilots(IReadOnlyList<NetworkPilot> pilots, string? status)
+        {
+            networkPilots = pilots;
+            networkStatus = status;
+            Invalidate();
+        }
 
         public void SetSurface(Airport airport, double latitude, double longitude, AirportFeature[] features, bool resetView = true)
         {
@@ -480,6 +587,14 @@ internal sealed class FlightBoard : UserControl
                 centerLat - (Height - originY) / scale, centerLat + originY / scale, pxPerLon);
             if (SurfaceMode && ShowAirports) PaintSurface();
             PaintReferenceFeatures();
+            if (SurfaceMode && taxiPath.Count > 1)
+            {
+                var taxiPoints = taxiPath.Select(point => Point(point.Latitude, point.Longitude)).ToArray();
+                using var edge = new Pen(Color.FromArgb(185, 12, 17, 28), 7) { LineJoin = LineJoin.Round };
+                using var taxiRoute = new Pen(Color.FromArgb(248, 207, 119), 3.5f) { LineJoin = LineJoin.Round };
+                g.DrawLines(edge, taxiPoints);
+                g.DrawLines(taxiRoute, taxiPoints);
+            }
 
             void PaintSurface()
             {
@@ -616,6 +731,23 @@ internal sealed class FlightBoard : UserControl
                 var trailPoints = trail.Select(p => Point(p.Lat, p.Lon)).ToArray();
                 g.DrawLines(trailGlow, trailPoints);
                 g.DrawLines(stroke, trailPoints);
+            }
+            if (networkStatus is not null)
+            {
+                using var pilotBrush = new SolidBrush(Color.FromArgb(129, 224, 164));
+                var usedLabels = new HashSet<(int, int)>();
+                int visiblePilots = 0;
+                foreach (var pilot in networkPilots)
+                {
+                    var position = Point(pilot.Latitude, pilot.Longitude);
+                    if (!area.Contains((int)position.X, (int)position.Y)) continue;
+                    visiblePilots++;
+                    g.FillEllipse(pilotBrush, position.X - 3, position.Y - 3, 6, 6);
+                    if (usedLabels.Add(((int)position.X / 100, (int)position.Y / 22)))
+                        g.DrawString($"{pilot.Callsign} · {pilot.AltitudeFeet:0} ft", small, pilotBrush, position.X + 6, position.Y - 10);
+                }
+                g.DrawString(networkStatus == "VATSIM" ? $"{visiblePilots} VATSIM-Piloten im Ausschnitt" : networkStatus,
+                    small, pilotBrush, 30, 59);
             }
             string mapSource = streetMapVisible || SurfaceMode ? "© OpenStreetMap contributors" : "Natural Earth";
             using var sourceBackground = new SolidBrush(Color.FromArgb(218, 10, 21, 32));
