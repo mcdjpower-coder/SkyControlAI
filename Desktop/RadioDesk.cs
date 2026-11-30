@@ -4,7 +4,7 @@ internal sealed class RadioDesk : UserControl
 {
     private readonly RadioSession session;
     private readonly PreferencesStore preferences;
-    private readonly HashSet<CopilotAction> automaticCalls = [];
+    private readonly CopilotAutomation automation = new();
     private readonly TableLayoutPanel grid;
     private readonly Label title = DeskTheme.Label("Funkzentrale", 24, true);
     private readonly FlowLayoutPanel copilotPanel;
@@ -16,6 +16,9 @@ internal sealed class RadioDesk : UserControl
     private CancellationTokenSource voiceInterrupt = new();
     private CancellationTokenSource tourInterrupt = new();
     public Func<int>? OutputDevice { get; set; }
+
+    /// <summary>false, solange z. B. das Boarding läuft: Der Copilot ruft dann den Pushback noch nicht.</summary>
+    public Func<bool>? ReadyToDepart { get; set; }
     private readonly CancellationToken cancellation;
     private readonly Label active = new() { AutoSize = true, Text = "Kein aktiver Flugplan" };
     private readonly Label phase = new() { AutoSize = true };
@@ -230,7 +233,7 @@ internal sealed class RadioDesk : UserControl
     public void SetPlan(FlightPlan plan, FlightRules rules)
     {
         session.SetPlan(plan, rules);
-        automaticCalls.Clear();
+        automation.Reset();
         hasPlan = true;
         flightRules = rules;
         RefreshCopilotOptions();
@@ -270,28 +273,34 @@ internal sealed class RadioDesk : UserControl
             RefreshCopilotOptions();
         }
         UpdatePhase();
-        if (session.TakeSurfaceNotice() is { } surfaceNotice)
-            Reply(surfaceNotice.Controller, surfaceNotice.Message);
-        if (session.TakeAirborneNotice() is { } notice)
+        var now = DateTimeOffset.UtcNow;
+        if (preferences.Current.AtcInitiative)
         {
-            if (session.NextAirborneCall is { } next)
+            // Der ATC meldet sich von selbst, wenn weder Pilot noch Copilot rechtzeitig rufen.
+            if (session.TakeInitiative(now) is { } initiative) Reply(initiative.Controller, initiative.Message);
+        }
+        else
+        {
+            if (session.TakeSurfaceNotice() is { } surfaceNotice)
+                Reply(surfaceNotice.Controller, surfaceNotice.Message);
+            if (session.TakeAirborneNotice() is { } notice)
             {
-                for (int i = 0; i < copilotRequests.Items.Count; i++)
+                if (session.NextAirborneCall is { } next)
                 {
-                    if (copilotRequests.Items[i] is not CopilotOption option || option.Action != next) continue;
-                    copilotRequests.SelectedIndex = i;
-                    break;
+                    for (int i = 0; i < copilotRequests.Items.Count; i++)
+                    {
+                        if (copilotRequests.Items[i] is not CopilotOption option || option.Action != next) continue;
+                        copilotRequests.SelectedIndex = i;
+                        break;
+                    }
                 }
+                Reply(notice.Controller, notice.Message);
             }
-            Reply(notice.Controller, notice.Message);
         }
 
-        if (!preferences.Current.AutoCopilot || aircraft?.Motion is not { OnGround: false } ||
-            session.NextAirborneCall is not (CopilotAction.DepartureContact or CopilotAction.CenterContact
-                or CopilotAction.Descent or CopilotAction.Approach) ||
-            session.NextAirborneCall is not { } action || automaticCalls.Contains(action) ||
+        if (!preferences.Current.AutoCopilot ||
+            automation.Next(session, aircraft, now, ReadyToDepart?.Invoke() ?? true) is not { } action ||
             session.CopilotTransmission(action) is not { } transmission) return;
-        automaticCalls.Add(action);
         _ = SendAsync(transmission, copilot: true);
     }
 
@@ -351,6 +360,8 @@ internal sealed class RadioDesk : UserControl
             volume: (copilot ? preferences.Current.CopilotVolume : preferences.Current.ControllerVolume) / 100f);
 
     public FlightSituation FlightState => session.Situation;
+    public bool DepartureCleared => session.DepartureCleared;
+    public bool TakeoffCleared => session.TakeoffCleared;
 
     /// <summary>Sprachausgabe für Kabinen- und Cockpit-Ansagen der Crew.</summary>
     public async Task SpeakCrewAsync(string text, bool firstOfficer, bool german, CancellationToken request)

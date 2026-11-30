@@ -24,6 +24,7 @@ internal sealed class FlightDesk : Form
     private readonly LogbookDesk logbook;
     private readonly TourDesk tours;
     private readonly CrewDesk crewDesk;
+    private readonly CopilotLights copilotLights = new();
     private readonly PreferencesStore preferences = new(GetSettingsPath());
     private readonly TextBox profileAlias = new() { Width = 255, AccessibleName = "Gespeicherter SimBrief-Name" };
     private readonly Label profileStatus = new() { AutoSize = true };
@@ -100,19 +101,24 @@ internal sealed class FlightDesk : Form
         tours = new TourDesk(radio.SpeakTourAsync) { Dock = DockStyle.Fill };
         crewDesk = new CrewDesk(airports, radio.SpeakCrewAsync) { Dock = DockStyle.Fill };
         crewDesk.ApplySettings(preferences.Current);
+        radio.ReadyToDepart = () => crewDesk.ReadyForPushback;
         settingsPage.Controls.Add(Caption("Einstellungen", 24));
         var settingsError = Caption("", 10);
         var crewSwitch = new CheckBox { Text = "Kabinencrew aktiv", Checked = preferences.Current.CrewEnabled, AutoSize = true };
         var crewLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160, AccessibleName = "Sprache der Crew-Ansagen" };
         crewLanguage.Items.AddRange(["Deutsch", "English"]);
         crewLanguage.SelectedIndex = preferences.Current.CrewEnglish ? 1 : 0;
-        var autoCopilot = new CheckBox { Text = "Copilot übernimmt Streckenfunk", Checked = preferences.Current.AutoCopilot, AutoSize = true };
+        var autoCopilot = new CheckBox { Text = "Copilot erledigt Funk und Lichter selbst", Checked = preferences.Current.AutoCopilot, AutoSize = true };
+        var atcInitiative = new CheckBox { Text = "ATC meldet sich selbst", Checked = preferences.Current.AtcInitiative, AutoSize = true };
         settingsPage.Controls.Add(Caption("Kabine und Crew", 14));
         settingsPage.Controls.Add(crewSwitch);
         settingsPage.Controls.Add(Row("Ansagensprache", crewLanguage));
         settingsPage.Controls.Add(Caption("Copilot", 14));
         settingsPage.Controls.Add(autoCopilot);
-        settingsPage.Controls.Add(Caption("Automatisch: Erstkontakt, Sinkfluganfrage und Approach-Meldung.", 10));
+        settingsPage.Controls.Add(Caption("Wetter, Freigabe, Pushback (nach dem Boarding), Rollen, Startbereitschaft, Erstkontakt, Sinkflug, Anflug und Final.\nDazu Navigations-, Beacon-, Roll-, Strobe- und Landelicht nach Flugphase.", 10));
+        settingsPage.Controls.Add(Caption("ATC", 14));
+        settingsPage.Controls.Add(atcInitiative);
+        settingsPage.Controls.Add(Caption("Wind und Piste, Pushback, Rollen, Rollhalt, Startfreigabe, Radarkontakt, Sinkflug, Anflug, Landefreigabe\nund Pistenverlassen, wenn Pilot und Copilot nicht selbst rufen.", 10));
         settingsPage.Controls.Add(Caption("Weitere Einstellungen", 14));
         foreach (var (label, target) in new[] { ("Audio und PTT", (Control)audioPage), ("Stimmen", (Control)voicePage),
             ("SimBrief", (Control)profilePage), ("Funkgeräte und Cockpit", (Control)radioPanel) })
@@ -126,7 +132,7 @@ internal sealed class FlightDesk : Form
         void SaveSettings()
         {
             bool saved = preferences.Update(current => current with {
-                CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked
+                CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked, AtcInitiative = atcInitiative.Checked
             });
             settingsError.Text = preferences.Error ?? "";
             if (saved) crewDesk.ApplySettings(preferences.Current);
@@ -134,6 +140,7 @@ internal sealed class FlightDesk : Form
         crewSwitch.CheckedChanged += (_, _) => SaveSettings();
         crewLanguage.SelectedIndexChanged += (_, _) => SaveSettings();
         autoCopilot.CheckedChanged += (_, _) => SaveSettings();
+        atcInitiative.CheckedChanged += (_, _) => SaveSettings();
         airportDesk = new AirportDesk(airports, lifetime.Token) { Dock = DockStyle.Fill };
         logbook = new LogbookDesk(Path.Combine(Path.GetDirectoryName(GetSettingsPath())!, "flights.jsonl")) { Dock = DockStyle.Fill };
         overview = new FlightBoard(airports, () => ShowPage(planPage), () => ShowPage(radio)) { Dock = DockStyle.Fill };
@@ -345,6 +352,7 @@ internal sealed class FlightDesk : Form
         arrivalRunway.Text = plan.ArrivalRunway ?? "";
         var flightRules = rules.SelectedIndex == 1 ? FlightRules.Vfr : FlightRules.Ifr;
         radio.SetPlan(plan, flightRules);
+        copilotLights.Reset();
         crewDesk.SetPlan(plan);
         overview.SetPlan(plan, flightRules);
         airportDesk.SetAirport(plan.Departure);
@@ -358,10 +366,27 @@ internal sealed class FlightDesk : Form
         DeskTheme.DarkTitleBar(Handle);
     }
 
+    /// <summary>Der Copilot schaltet die Beleuchtung bei Phasenwechseln; manuelle Änderungen dazwischen bleiben stehen.</summary>
+    private void ApplyCopilotLights()
+    {
+        if (!preferences.Current.AutoCopilot) { copilotLights.Reset(); return; }
+        var change = copilotLights.Update(radio.FlightState, simulator.Position, radio.DepartureCleared, radio.TakeoffCleared, DateTimeOffset.UtcNow);
+        if (change is null) return;
+        bool[] wanted = [change.Navigation, change.Beacon, change.Taxi, change.Strobe];
+        try
+        {
+            for (int light = 0; light < wanted.Length; light++)
+                if (simulator.LightStates[light] is { } current && current != wanted[light]) simulator.SetAuxiliaryLight(light, wanted[light]);
+            if (simulator.Radios?.LandingLights is { } landing && landing != change.Landing) simulator.SetLandingLights(change.Landing);
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+    }
+
     private void RefreshSimulator()
     {
         simulator.Poll();
         radio.UpdateAircraft(simulator.Position);
+        ApplyCopilotLights();
         radioPanel.UpdateState(simulator.Radios);
         drawer.UpdateRadios(simulator.Radios);
         radio.UpdateRadios(simulator.Radios);

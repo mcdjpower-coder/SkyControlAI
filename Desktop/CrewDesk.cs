@@ -23,6 +23,9 @@ internal sealed class CrewDesk : Panel
     private bool crewEnabled = true;
     private CancellationTokenSource? currentSpeech;
 
+    /// <summary>false, solange das Boarding läuft. Ohne aktive Crew oder ohne gestartetes Boarding ist der Copilot sofort bereit.</summary>
+    public bool ReadyForPushback => !crewEnabled || crew.Boarding != BoardingState.Boarding;
+
     public void ApplySettings(UserPreferences settings)
     {
         crewEnabled = settings.CrewEnabled;

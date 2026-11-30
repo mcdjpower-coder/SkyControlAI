@@ -50,6 +50,20 @@ vorhandenen lokalen Stimmen und die Ausgabe unter Audio und PTT. Die Logik liegt
 V1, Rotate und Positive Rate fehlen noch, weil dafür weitere SimConnect-Daten nötig sind.
 Das Aussehen der Oberfläche (Neon-Cockpit-Gestaltung) ist in `DeskTheme.cs`, `CockpitGraphics.cs` und `HoloControls.cs` gebündelt.
 
+## ATC-Initiative und Copilot-Automatik
+**ATC meldet sich selbst** (Einstellungen, Standard: an). Der ATC wartet kurz, ob Pilot oder Copilot selbst rufen, und gibt sonst von sich aus
+Informationen und Anweisungen: Wind und Piste am Stand, Pushback, Rollanweisung zur Piste, Rollhalt, Startfreigabe, Radarkontakt nach dem Start,
+Sinkflugfreigabe, Anflugkontakt, erwartete Piste, Landefreigabe (auch nach einem Durchstart erneut) und Pistenverlassen.
+Er nennt nur Daten, die der Simulator liefert (Wind, Piste, Höhe, Distanz), und erfindet keine Frequenzen.
+Ausgeschaltet bleibt das bisherige Verhalten: Der ATC fordert den Piloten nur zum Rufen auf.
+
+**Copilot erledigt Funk und Lichter selbst** (Einstellungen, Standard: an). Der Copilot ruft zur passenden Zeit, mit Reaktionszeit und Abstand
+zwischen den Rufen: Abflugwetter, IFR-Freigabe samt Readback (oder VFR-Abflug mit Richtung), Pushback erst nach dem Boarding, Rollen,
+Rollhalt, Startbereitschaft, Erstkontakt, Zielwetter, Sinkflug, Anflug, Final und Pistenverlassen. Dazu schaltet er bei Phasenwechseln
+Navigations-, Beacon-, Roll-, Strobe- und Landelicht (Landelicht unter 10 000 ft). Manuelle Änderungen dazwischen bleiben stehen.
+Die Logik liegt in `Core/CopilotAutomation.cs`, `Core/CopilotLights.cs` und `FlightOperations.TakeInitiative` und ist getestet (`Tests/AtcInitiativeTests.cs`).
+Noch nicht enthalten: automatisches Abstimmen der COM-Frequenzen (dafür fehlen Frequenzdaten), Verkehrshinweise und Multiplayer.
+
 ## Aktuelle Vorschau
 
 Unter **Einstellungen** lassen sich Kabinencrew, Ansagensprache und automatischer

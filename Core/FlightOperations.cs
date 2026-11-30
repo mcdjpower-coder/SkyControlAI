@@ -15,6 +15,9 @@ internal sealed class FlightOperations
     private bool pushback, taxiInstructions, holdingShort, takeoff, approach, landing, runwayVacated;
     private bool sentDeliveryNotice, sentGroundNotice, sentHoldingNotice, sentFinalNotice, sentVacatedNotice;
     private RunwayEnd? departureRunway, arrivalRunway;
+    private readonly HashSet<string> initiated = [];
+    private readonly Dictionary<string, DateTimeOffset> dueSince = [];
+    private DateTimeOffset? stationarySince, airborneSince, lastInitiativeAt;
 
     public FlightOperations(AirportDirectory? airports) => this.airports = airports;
     public FlightSituation Situation { get; private set; } = new(FlightStage.Unavailable, null, null, null, null);
@@ -26,6 +29,9 @@ internal sealed class FlightOperations
         taxiInstructions = runwayVacated = false;
         sentDeliveryNotice = sentGroundNotice = sentHoldingNotice = sentFinalNotice = sentVacatedNotice = false;
         departureRunway = arrivalRunway = null;
+        initiated.Clear();
+        dueSince.Clear();
+        stationarySince = airborneSince = lastInitiativeAt = null;
         Situation = new(FlightStage.Unavailable, null, null, null, null);
     }
 
@@ -45,6 +51,7 @@ internal sealed class FlightOperations
         {
             arrivalObserved = false;
             approach = landing = runwayVacated = sentFinalNotice = sentVacatedNotice = false;
+            initiated.Remove("approach"); initiated.Remove("approach-runway"); initiated.Remove("landing"); initiated.Remove("vacated");
             arrivalRunway = null;
         }
         var stage = motion.OnGround
@@ -163,6 +170,7 @@ internal sealed class FlightOperations
                 return Reply($"runway {runway}, cleared to land.");
             case CopilotAction.GoAround:
                 approach = landing = runwayVacated = sentFinalNotice = sentVacatedNotice = false;
+            initiated.Remove("approach"); initiated.Remove("approach-runway"); initiated.Remove("landing"); initiated.Remove("vacated");
             arrivalRunway = null;
                 return Reply("go around. Fly the published missed approach and advise intentions.");
             case CopilotAction.RunwayVacated:
@@ -187,6 +195,132 @@ internal sealed class FlightOperations
         FlightStage.EnRoute => CopilotAction.PositionReport,
         _ => null
     };
+
+    /// <summary>Sekunden, die der ATC dem Piloten (und Copilot) Zeit lässt, selbst zu rufen, bevor er von sich aus handelt.</summary>
+    public double InitiativeDelaySeconds { get; set; } = 14;
+
+    public bool TakeoffCleared => takeoff;
+
+    /// <summary>Grobe Abflugrichtung (north, east, south, west) zum Ziel, für VFR-Abflugmeldungen.</summary>
+    public string DepartureDirection(FlightPlan plan)
+    {
+        if (airports?.Find(plan.Departure) is not { } from || airports.Find(plan.Arrival) is not { } to) return "north";
+        double lat1 = from.Latitude * Math.PI / 180, lat2 = to.Latitude * Math.PI / 180, dLon = (to.Longitude - from.Longitude) * Math.PI / 180;
+        double bearing = (Math.Atan2(Math.Sin(dLon) * Math.Cos(lat2), Math.Cos(lat1) * Math.Sin(lat2) - Math.Sin(lat1) * Math.Cos(lat2) * Math.Cos(dLon)) * 180 / Math.PI + 360) % 360;
+        return bearing is >= 315 or < 45 ? "north" : bearing < 135 ? "east" : bearing < 225 ? "south" : "west";
+    }
+
+    /// <summary>
+    /// Der ATC meldet sich von sich aus: Wind- und Pisteninfo, Pushback, Rollanweisung, Rollhalt, Startfreigabe,
+    /// Radarkontakt, Sinkflug, Anflug, Landefreigabe und Pistenverlassen. Jede Meldung erst, wenn Pilot oder Copilot
+    /// nach <see cref="InitiativeDelaySeconds"/> nicht selbst gerufen haben. Es werden nur Daten genannt, die der Simulator liefert.
+    /// </summary>
+    public RadioReply? TakeInitiative(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized, DateTimeOffset now)
+    {
+        TrackMotion(now);
+        if (position?.Motion is not { } motion || Situation.Stage == FlightStage.Unavailable) return null;
+        double delay = InitiativeDelaySeconds;
+        string dep = plan.Departure, arr = plan.Arrival;
+        string runway = Situation.SuggestedRunway?.Designator ?? "";
+        string wind = motion.WindKt >= 1 ? $"wind {Math.Round(motion.WindFrom):000} at {Math.Round(motion.WindKt):0} knots" : "wind calm";
+        bool settled = lastInitiativeAt is not { } last || (now - last).TotalSeconds >= 6;
+        bool atDeparture = Situation.DepartureDistance is <= 5 && Situation.Stage is FlightStage.Parked or FlightStage.GroundRoll;
+
+        bool Ready(string key, bool condition, double seconds)
+        {
+            if (initiated.Contains(key)) return false;
+            if (!condition) { dueSince.Remove(key); return false; }
+            if (!dueSince.TryGetValue(key, out var since)) dueSince[key] = since = now;
+            return settled && (now - since).TotalSeconds >= seconds;
+        }
+        RadioReply Say(string key, string station, string text)
+        {
+            initiated.Add(key);
+            dueSince.Remove(key);
+            lastInitiativeAt = now;
+            return new(station, $"{plan.Callsign}, {text}");
+        }
+
+        if (Ready("info", Situation.Stage == FlightStage.Parked && atDeparture && !departureAuthorized && phase == RadioPhase.Ready && !takeoff &&
+                (rules == FlightRules.Vfr || !string.IsNullOrWhiteSpace(plan.Route)), 3))
+        {
+            sentDeliveryNotice = true;
+            string inUse = runway.Length > 0 ? $", runway {runway} in use" : "";
+            return rules == FlightRules.Ifr
+                ? Say("info", $"{dep} Delivery", $"{wind}{inUse}. Request IFR clearance when ready.")
+                : Say("info", $"{dep} Tower", $"{wind}{inUse}. Request VFR departure when ready.");
+        }
+        if (Ready("pushback", Situation.Stage == FlightStage.Parked && atDeparture && departureAuthorized && !pushback && !taxiInstructions && !takeoff, delay))
+        {
+            pushback = sentGroundNotice = true;
+            string expect = runway.Length > 0 ? $" Expect runway {runway}." : "";
+            return Say("pushback", $"{dep} Ground", $"pushback and start-up approved at your discretion.{expect} Advise ready to taxi.");
+        }
+        if (Ready("taxi", Situation.Stage == FlightStage.GroundRoll && atDeparture && departureAuthorized && !taxiInstructions && !takeoff && runway.Length > 0, 4))
+        {
+            taxiInstructions = pushback = sentGroundNotice = true;
+            departureRunway ??= Situation.SuggestedRunway;
+            return Say("taxi", $"{dep} Ground", $"taxi to runway {runway}, {wind}. Use the airport chart for routing and hold short of the runway.");
+        }
+        if (Ready("holdshort", departureAuthorized && taxiInstructions && !holdingShort && !takeoff && NearRunway(), 2))
+        {
+            departureRunway ??= Situation.SuggestedRunway;
+            holdingShort = sentHoldingNotice = true;
+            return Say("holdshort", $"{dep} Ground", $"hold short runway {runway}.");
+        }
+        if (Ready("takeoff", holdingShort && !takeoff && NearRunway() && StationaryFor(now) >= 10, 2))
+        {
+            takeoff = true;
+            return Say("takeoff", $"{dep} Tower", $"{wind}, runway {runway}, cleared for takeoff. Contact departure when airborne.");
+        }
+        bool departing = Situation.DepartureDistance is <= 25;
+        if (Ready("radar", Situation.Stage == FlightStage.EnRoute && !checkedIn && AirborneFor(now) >= 20, departing ? 2 : delay))
+        {
+            checkedIn = sentCenterNotice = true;
+            return Say("radar", departing ? $"{dep} Departure" : CurrentStation(plan), $"radar contact, {Level()}. Continue on your flight planned route.");
+        }
+        if (Ready("descent", Situation.Stage == FlightStage.EnRoute && checkedIn && !descentAcknowledged && NearDescentWindow(), delay))
+        {
+            descentAcknowledged = sentDescentNotice = true;
+            string distance = Situation.ArrivalDistance is { } miles ? $", {miles:0} miles from destination" : "";
+            return Say("descent", CurrentStation(plan), $"descend at pilot's discretion on your planned arrival{distance}.");
+        }
+        if (Ready("approach", Situation.Stage == FlightStage.Arrival && !approach, delay))
+        {
+            approach = sentApproachNotice = true;
+            if (runway.Length == 0)
+                return Say("approach", $"{arr} Approach", $"radar contact, {wind}. Continue inbound, runway information follows.");
+            arrivalRunway ??= Situation.SuggestedRunway;
+            initiated.Add("approach-runway");
+            return Say("approach", $"{arr} Approach", $"radar contact, {wind}. Expect runway {runway}. Continue your published approach and report final with runway in sight.");
+        }
+        if (Ready("approach-runway", Situation.Stage == FlightStage.Arrival && approach && runway.Length > 0, 2))
+        {
+            arrivalRunway ??= Situation.SuggestedRunway;
+            return Say("approach-runway", $"{arr} Approach", $"expect runway {runway}, {wind}. Report final with runway in sight.");
+        }
+        if (Ready("landing", Situation.Stage == FlightStage.Arrival && approach && !landing && runway.Length > 0 && InLandingWindow(), 3))
+        {
+            landing = sentFinalNotice = true;
+            return Say("landing", $"{arr} Tower", $"{wind}, runway {runway}, cleared to land.");
+        }
+        if (Ready("vacated", Situation.Stage == FlightStage.Arrived && !runwayVacated && motion.GroundSpeedKt <= 25, 3))
+        {
+            runwayVacated = sentVacatedNotice = true;
+            return Say("vacated", $"{arr} Ground", $"welcome to {arr}. Vacate the runway when able and taxi to parking. Use the airport chart.");
+        }
+        return null;
+    }
+
+    private void TrackMotion(DateTimeOffset now)
+    {
+        if (position?.Motion is not { } motion) { stationarySince = airborneSince = null; return; }
+        if (motion.OnGround && motion.GroundSpeedKt < 1) stationarySince ??= now; else stationarySince = null;
+        if (!motion.OnGround) airborneSince ??= now; else airborneSince = null;
+    }
+
+    private double StationaryFor(DateTimeOffset now) => stationarySince is { } since ? (now - since).TotalSeconds : 0;
+    private double AirborneFor(DateTimeOffset now) => airborneSince is { } since ? (now - since).TotalSeconds : 0;
 
     public RadioReply? TakeSurfaceNotice(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized)
     {

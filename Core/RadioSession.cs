@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace SkyControl;
 
 public enum FlightRules { Ifr, Vfr }
-public enum CopilotAction { RadioCheck, IfrClearance, VfrDeparture, DepartureWeather, ArrivalWeather, IfrReadback, Pushback, Taxi, HoldingShort, Takeoff, DepartureContact, Approach, Landing, GoAround, RunwayVacated, CenterContact, PositionReport, Descent }
+public enum CopilotAction { RadioCheck, IfrClearance, VfrDeparture, DepartureWeather, ArrivalWeather, IfrReadback, Pushback, Taxi, HoldingShort, Takeoff, DepartureContact, Approach, Landing, GoAround, RunwayVacated, CenterContact, PositionReport, Descent, VfrIntentions }
 public enum RadioPhase { WaitingForPlan, Ready, Readback, ClearanceAcknowledged }
 public sealed record RadioReply(string Controller, string Message, string? WeatherAirport = null);
 
@@ -17,6 +17,13 @@ public sealed class RadioSession
     public RadioReply? TakeAirborneNotice() => plan is null ? null : operations.TakeNotice(plan);
     public RadioReply? TakeSurfaceNotice() =>
         plan is null ? null : operations.TakeSurfaceNotice(plan, rules, Phase, DepartureAuthorized);
+    /// <summary>Der ATC gibt von sich aus Infos und Anweisungen (statt nur zu antworten).</summary>
+    public RadioReply? TakeInitiative(DateTimeOffset now) =>
+        plan is null ? null : operations.TakeInitiative(plan, rules, Phase, DepartureAuthorized, now);
+    public double InitiativeDelaySeconds { get => operations.InitiativeDelaySeconds; set => operations.InitiativeDelaySeconds = Math.Max(0, value); }
+    public bool DepartureCleared => DepartureAuthorized;
+    public bool TakeoffCleared => operations.TakeoffCleared;
+    public FlightRules Rules => rules;
     public RadioSession(AirportDirectory? airports = null) => operations = new FlightOperations(airports);
     public FlightSituation Situation => operations.Situation;
     public IEnumerable<CopilotAction> OperationalActions => operations.Available(DepartureAuthorized);
@@ -60,6 +67,8 @@ public sealed class RadioSession
                 $"Cleared to {plan.Arrival} as filed, {plan.Callsign}.",
             CopilotAction.VfrDeparture when rules == FlightRules.Vfr && !Airborne =>
                 $"Request VFR departure, {plan.Callsign}.",
+            CopilotAction.VfrIntentions when rules == FlightRules.Vfr && !Airborne =>
+                $"VFR departing {operations.DepartureDirection(plan)}, 3500 feet, {plan.Callsign}.",
             CopilotAction.DepartureWeather => $"Request departure weather for {plan.Departure}, {plan.Callsign}.",
             CopilotAction.ArrivalWeather => $"Request arrival weather for {plan.Arrival}, {plan.Callsign}.",
             CopilotAction.Pushback => $"Request pushback, {plan.Callsign}.",

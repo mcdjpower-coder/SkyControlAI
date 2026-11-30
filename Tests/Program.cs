@@ -220,6 +220,7 @@ var navlogPlan = Parse(xml.Replace("</OFP>", """
 Check(navlogPlan.Fixes.SequenceEqual([new RouteFix("LURON", 52.12, 13.25), new RouteFix("VADAT", 50.4, 10.8)]),
     "SimBrief navlog keeps ordered valid coordinates");
 
+AtcInitiativeTests.Run(directory);
 var airborne = new RadioSession(directory);
 airborne.UpdateAircraft(Sample(51, 11, false, 450, altitude: 34200));
 airborne.SetPlan(new FlightPlan("EDDB", "LEPA", "DLH300", "DCT"), FlightRules.Ifr);
