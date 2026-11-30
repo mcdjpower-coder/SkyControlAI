@@ -6,6 +6,10 @@ internal sealed class RadioPanel : UserControl
     private sealed record Row(Label Active, Label Standby, TextBox Entry, Button Set, Button Swap, int Number);
     private readonly Row[] radios;
     private readonly Simulator simulator;
+    private readonly StationDirectory stations = new(Path.Combine(AppContext.BaseDirectory, "Data", "airport-frequencies.csv"));
+    private readonly ComboBox stationList = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 350,
+        AccessibleName = "Stationsfrequenzen am Abflug- und Zielflughafen" };
+    private readonly Button tuneStation = new() { Text = "COM1 Standby setzen", AutoSize = true, Enabled = false };
     private readonly Label status = DeskTheme.Label("Warte auf MSFS-Funkdaten", 10, false, DeskTheme.Muted);
     private readonly Label lightState = DeskTheme.Label("Landescheinwerfer · Status unbekannt", 11);
     private readonly Button lightsOn = new() { Text = "Einschalten", AutoSize = true, Enabled = false };
@@ -19,7 +23,7 @@ internal sealed class RadioPanel : UserControl
     {
         this.simulator = simulator;
         radios = [NewRow(1), NewRow(2)];
-        var grid = DeskTable.Page(52, 30, 55, 55, 42, 38, 50, 50, -1);
+        var grid = DeskTable.Page(52, 30, 55, 55, 42, 38, 50, 50, 38, 44, -1);
         grid.Controls.Add(DeskTheme.Label("Funkgeräte", 24, true), 0, 0);
         var captions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         foreach (var item in new[] { ("Gerät", 65), ("Aktiv", 98), ("Standby", 98), ("Kanal setzen", 150) })
@@ -81,8 +85,42 @@ internal sealed class RadioPanel : UserControl
             auxiliary.Controls.Add(button);
         }
         grid.Controls.Add(auxiliary, 0, 7);
+        grid.Controls.Add(DeskTheme.Label("Stationsfrequenzen · OurAirports", 14, true), 0, 8);
+        var stationControls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true };
+        stationControls.Controls.AddRange([stationList, tuneStation]);
+        grid.Controls.Add(stationControls, 0, 9);
+        stationList.SelectedIndexChanged += (_, _) => UpdateTuneButton();
+        tuneStation.Click += (_, _) =>
+        {
+            if (stationList.SelectedItem is StationChannel channel)
+                Send(() => simulator.SetStandby(1, channel.Hertz), () => simulator.Radios?.Com1.StandbyHz == channel.Hertz);
+        };
+        stationList.Items.Add("Flugplan laden, um Stationen anzuzeigen");
+        stationList.SelectedIndex = 0;
         Controls.Add(grid);
         DeskTheme.StyleFields(grid);
+    }
+
+    public void SetPlan(FlightPlan plan)
+    {
+        var channels = new[] { plan.Departure, plan.Arrival }.Distinct().SelectMany(stations.Find)
+            .OrderBy(channel => channel.Airport).ThenBy(channel => channel.Type).ThenBy(channel => channel.Hertz).ToArray();
+        stationList.Items.Clear();
+        stationList.Items.Add(channels.Length == 0 ? "Keine Stationsfrequenzen verfügbar" : "Station auswählen");
+        stationList.Items.AddRange(channels);
+        stationList.SelectedIndex = 0;
+    }
+
+    private void UpdateTuneButton() => tuneStation.Enabled =
+        stationList.SelectedItem is StationChannel && simulator.Radios?.Com1.StandbyHz > 0 && awaitingConfirmation is null;
+
+    public uint? GroundHandoff(string airport, bool prepareCom)
+    {
+        uint? hz = stations.UniqueChannel(airport, "GND");
+        if (prepareCom && hz is { } frequency && simulator.Radios?.Com1 is { StandbyHz: > 0 } com &&
+            com.ActiveHz != frequency && com.StandbyHz != frequency)
+            Send(() => simulator.SetStandby(1, frequency), () => simulator.Radios?.Com1.StandbyHz == frequency);
+        return hz;
     }
 
     private static Row NewRow(int number)
@@ -137,6 +175,7 @@ internal sealed class RadioPanel : UserControl
             button.Text = Simulator.AuxiliaryLights[light].Label + (current switch { true => " · EIN", false => " · AUS", _ => " · —" });
         }
 
+        UpdateTuneButton();
         if (awaitingConfirmation is not { } confirmed) return;
         if (confirmed())
             status.Text = "Stellung von MSFS bestätigt.";

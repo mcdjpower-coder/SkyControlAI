@@ -97,6 +97,7 @@ internal sealed class FlightDesk : Form
         var profilePage = Stack();
         var settingsPage = Stack();
         radioPanel = new RadioPanel(simulator) { Dock = DockStyle.Fill };
+        radio.GroundHandoff = radioPanel.GroundHandoff;
         var voicePage = new VoiceDesk(preferences, radio.PreviewVoiceAsync) { Dock = DockStyle.Fill };
         tours = new TourDesk(radio.SpeakTourAsync) { Dock = DockStyle.Fill };
         crewDesk = new CrewDesk(airports, radio.SpeakCrewAsync) { Dock = DockStyle.Fill };
@@ -352,6 +353,7 @@ internal sealed class FlightDesk : Form
         arrivalRunway.Text = plan.ArrivalRunway ?? "";
         var flightRules = rules.SelectedIndex == 1 ? FlightRules.Vfr : FlightRules.Ifr;
         radio.SetPlan(plan, flightRules);
+        radioPanel.SetPlan(plan);
         copilotLights.Reset();
         crewDesk.SetPlan(plan);
         overview.SetPlan(plan, flightRules);

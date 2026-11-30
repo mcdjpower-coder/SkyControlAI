@@ -78,3 +78,16 @@ Natural-Earth-GeoJSON-Dateien in denselben Ordner. Modelle, Kartendaten,
 SimConnect.dll, Build-Ausgaben und lokale Profile werden separat bereitgestellt.
 
 Rollhalt und Startbereitschaft bestätigt der Pilot in der Funkzentrale. Die Startfreigabe folgt erst nach der Startbereitschaftsmeldung nahe der zugewiesenen Piste im Stand.
+
+## ATIS und Stationsfrequenzen
+
+Die Funkzentrale liest aus dem METAR eine simulierte ATIS-Ansage vor und
+zeigt das Original daneben im Funkverlauf. Der Info-Buchstabe ist lokal
+synthetisiert. Die Ansage gibt keine offizielle Flughafen-ATIS wieder.
+
+Für Stationsfrequenzen `airport-frequencies.csv` von
+https://ourairports.com/data/ in `Data/` ablegen. Die Funkgeräte-Seite zeigt
+Stationen am Abflugplatz und Ziel. Nach bestätigtem IFR-Readback nennt
+Delivery eine eindeutige Ground-Frequenz. Bei aktivem Copilot wird diese auf
+COM1 Standby vorbereitet, sofern Funkdaten verfügbar sind. Den Wechsel
+auf aktiv bestätigt der Pilot am Funkgerät.

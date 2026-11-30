@@ -12,6 +12,24 @@ static void Check(bool condition, string name)
 static FlightPlan Parse(string xml) => SimBrief.Parse(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
 
 var manual = new FlightPlan(" eddb ", "eddf", "dlh300", " DCT ");
+var atis = AtisReport.Compose("EDDF", "METAR EDDF 300650Z AUTO VRB02KT 3600 BR OVC004 01/01 Q1030 TEMPO 6000");
+Check(atis is not null && atis.Contains("information Golf") && atis.Contains("Wind variable at 2 knots") &&
+    atis.Contains("Visibility 3600 meters") && atis.Contains("Overcast at 400 feet") &&
+    atis.Contains("Q N H 1 0 3 0") && !atis.Contains("6000 meters"), "ATIS reads observed weather and skips temporary forecast");
+Check(AtisReport.Compose("EDDF", "METAR EDDB 300650Z 00000KT CAVOK") is null, "ATIS rejects the wrong station");
+Check(AtisReport.Compose("EDDB", "EDDB 300650Z 00000KT CAVOK M02/M04 Q1029") is { } calm &&
+    calm.Contains("Wind calm") && calm.Contains("Temperature minus 2"), "ATIS handles calm winds and negative temperature");
+string stationFixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+try
+{
+    File.WriteAllText(stationFixture, "airport_ident,type,description,frequency_mhz\nEDDB,GND,Berlin Ground,129.505\nEDDB,TWR,North,120.030\nEDDB,TWR,South,118.805\nEDDB,ATIS,Bad,999\n");
+    var stationDirectory = new StationDirectory(stationFixture);
+    Check(stationDirectory.UniqueChannel("EDDB", "GND") == 129505000 &&
+        stationDirectory.UniqueChannel("EDDB", "TWR") is null && stationDirectory.Find("EDDB").Count() == 3,
+        "Station lookup keeps 8.33 kHz channels and avoids ambiguous handoffs");
+}
+finally { File.Delete(stationFixture); }
+
 Check(manual.Departure == "EDDB" && manual.Callsign == "DLH300", "Manual plan normalization");
 const string xml = """
 <OFP><origin><icao_code>EDDB</icao_code></origin><destination><icao_code>EDDF</icao_code></destination>
