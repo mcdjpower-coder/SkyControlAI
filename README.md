@@ -52,14 +52,14 @@ Das Aussehen der Oberfläche (Neon-Cockpit-Gestaltung) ist in `DeskTheme.cs`, `C
 
 ## ATC-Initiative und Copilot-Automatik
 **ATC meldet sich selbst** (Einstellungen, Standard: an). Der ATC wartet kurz, ob Pilot oder Copilot selbst rufen, und gibt sonst von sich aus
-Informationen und Anweisungen: Wind und Piste am Stand, Pushback, Rollanweisung zur Piste, Rollhalt, Startfreigabe, Radarkontakt nach dem Start,
+Informationen und Anweisungen: Wind und Piste am Stand, Pushback, Rollanweisung zur Piste, Rollhalt, Radarkontakt nach dem Start,
 Sinkflugfreigabe, Anflugkontakt, erwartete Piste, Landefreigabe (auch nach einem Durchstart erneut) und Pistenverlassen.
 Er nennt nur Daten, die der Simulator liefert (Wind, Piste, Höhe, Distanz), und erfindet keine Frequenzen.
 Ausgeschaltet bleibt das bisherige Verhalten: Der ATC fordert den Piloten nur zum Rufen auf.
 
 **Copilot erledigt Funk und Lichter selbst** (Einstellungen, Standard: an). Der Copilot ruft zur passenden Zeit, mit Reaktionszeit und Abstand
 zwischen den Rufen: Abflugwetter, IFR-Freigabe samt Readback (oder VFR-Abflug mit Richtung), Pushback erst nach dem Boarding, Rollen,
-Rollhalt, Startbereitschaft, Erstkontakt, Zielwetter, Sinkflug, Anflug, Final und Pistenverlassen. Dazu schaltet er bei Phasenwechseln
+Erstkontakt, Zielwetter, Sinkflug, Anflug, Final und Pistenverlassen. Dazu schaltet er bei Phasenwechseln
 Navigations-, Beacon-, Roll-, Strobe- und Landelicht (Landelicht unter 10 000 ft). Manuelle Änderungen dazwischen bleiben stehen.
 Die Logik liegt in `Core/CopilotAutomation.cs`, `Core/CopilotLights.cs` und `FlightOperations.TakeInitiative` und ist getestet (`Tests/AtcInitiativeTests.cs`).
 Noch nicht enthalten: automatisches Abstimmen der COM-Frequenzen (dafür fehlen Frequenzdaten), Verkehrshinweise und Multiplayer.
@@ -76,3 +76,5 @@ Für die vollständige Testsuite werden die lokalen Dateien
 `Data/airports.csv` und `Data/runways.csv` benötigt. Für die Karte kommen die
 Natural-Earth-GeoJSON-Dateien in denselben Ordner. Modelle, Kartendaten,
 SimConnect.dll, Build-Ausgaben und lokale Profile werden separat bereitgestellt.
+
+Rollhalt und Startbereitschaft bestätigt der Pilot in der Funkzentrale. Die Startfreigabe folgt erst nach der Startbereitschaftsmeldung nahe der zugewiesenen Piste im Stand.

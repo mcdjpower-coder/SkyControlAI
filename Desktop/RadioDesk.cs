@@ -200,7 +200,7 @@ internal sealed class RadioDesk : UserControl
                 CopilotAction.Pushback => "Pushback anfragen",
                 CopilotAction.Taxi => "Rollinformationen anfragen",
                 CopilotAction.HoldingShort => "Am Rollhalt melden",
-                CopilotAction.Takeoff => "Piste frei · Start anfragen",
+                CopilotAction.Takeoff => "Startbereit · Startfreigabe anfragen",
                 CopilotAction.DepartureContact => "Bei Departure melden",
                 CopilotAction.CenterContact => "Bei der Streckenflugstelle melden",
                 CopilotAction.PositionReport => "Position und Höhe melden",
@@ -438,6 +438,8 @@ internal sealed class RadioDesk : UserControl
             CopilotAction.Approach => "Nächster Funkschritt: beim Anfluglotsen melden",
             CopilotAction.Landing => "Nächster Funkschritt: bei Pistensicht den Endanflug melden",
             CopilotAction.PositionReport => "Nächster Funkschritt: bei Bedarf Position und Höhe melden",
+            _ when activeOperations.Contains(CopilotAction.Takeoff) => "Am Rollhalt · Startbereitschaft manuell melden",
+            _ when activeOperations.Contains(CopilotAction.HoldingShort) => "Am Rollhalt · Position manuell bestätigen",
             _ when session.Airborne && !hasPlan => "Flugplan übernehmen, um den Streckenfunk zu starten",
             _ => session.Phase switch
             {

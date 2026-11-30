@@ -115,10 +115,10 @@ internal sealed class FlightDesk : Form
         settingsPage.Controls.Add(Row("Ansagensprache", crewLanguage));
         settingsPage.Controls.Add(Caption("Copilot", 14));
         settingsPage.Controls.Add(autoCopilot);
-        settingsPage.Controls.Add(Caption("Wetter, Freigabe, Pushback (nach dem Boarding), Rollen, Startbereitschaft, Erstkontakt, Sinkflug, Anflug und Final.\nDazu Navigations-, Beacon-, Roll-, Strobe- und Landelicht nach Flugphase.", 10));
+        settingsPage.Controls.Add(Caption("Wetter, Freigabe, Pushback (nach dem Boarding), Rollen, Erstkontakt, Sinkflug, Anflug und Final.\nDazu Navigations-, Beacon-, Roll-, Strobe- und Landelicht nach Flugphase.", 10));
         settingsPage.Controls.Add(Caption("ATC", 14));
         settingsPage.Controls.Add(atcInitiative);
-        settingsPage.Controls.Add(Caption("Wind und Piste, Pushback, Rollen, Rollhalt, Startfreigabe, Radarkontakt, Sinkflug, Anflug, Landefreigabe\nund Pistenverlassen, wenn Pilot und Copilot nicht selbst rufen.", 10));
+        settingsPage.Controls.Add(Caption("Wind und Piste, Pushback, Rollen, Rollhalt, Radarkontakt, Sinkflug, Anflug, Landefreigabe\nund Pistenverlassen, wenn Pilot und Copilot nicht selbst rufen.", 10));
         settingsPage.Controls.Add(Caption("Weitere Einstellungen", 14));
         foreach (var (label, target) in new[] { ("Audio und PTT", (Control)audioPage), ("Stimmen", (Control)voicePage),
             ("SimBrief", (Control)profilePage), ("Funkgeräte und Cockpit", (Control)radioPanel) })

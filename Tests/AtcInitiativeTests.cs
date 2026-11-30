@@ -23,6 +23,14 @@ internal static class AtcInitiativeTests
         var ifr = new FlightPlan("EDDB", "EDDF", "DLH300", "DCT");
         AircraftPosition Stand() => Pos(eddb.Latitude, eddb.Longitude, eddb.ElevationFeet, true, 0);
 
+        var gate = new RadioSession(directory);
+        gate.SetPlan(ifr, FlightRules.Ifr);
+        var falseAirborne = Stand() with { AltitudeFeet = eddb.ElevationFeet + 20,
+            Motion = new AircraftMotion(false, 0, 250, 250, 10) };
+        gate.UpdateAircraft(falseAirborne);
+        Check(gate.NextAirborneCall is null && gate.TakeInitiative(At(0)) is null &&
+            gate.TakeInitiative(At(35)) is null, "Low and stationary telemetry at the gate cannot start center contact");
+
         // ---- ATC meldet sich von selbst, ohne dass der Pilot anfragt ----
         var session = new RadioSession(directory);
         session.SetPlan(ifr, FlightRules.Ifr);
@@ -48,6 +56,12 @@ internal static class AtcInitiativeTests
         Check(taxi is { Controller: "EDDB Ground" } && taxi.Message.Contains($"taxi to runway {runway.Designator}") && taxi.Message.Contains("hold short"),
             "ATC gives taxi instructions once the aircraft rolls");
 
+        session.UpdateAircraft(Pos(runway.Latitude + 0.008, runway.Longitude, eddb.ElevationFeet, true, 0));
+        Check(!session.OperationalActions.Contains(CopilotAction.HoldingShort) &&
+            !session.OperationalActions.Contains(CopilotAction.Takeoff) &&
+            !session.OperationalActions.Contains(CopilotAction.Taxi),
+            "A stand near the runway cannot trigger hold short or takeoff, and taxi is issued once");
+
         session.UpdateAircraft(Pos(runway.Latitude, runway.Longitude, eddb.ElevationFeet, true, 5));
         session.TakeInitiative(At(70));
         var hold = session.TakeInitiative(At(72));
@@ -55,10 +69,13 @@ internal static class AtcInitiativeTests
 
         session.UpdateAircraft(Pos(runway.Latitude, runway.Longitude, eddb.ElevationFeet, true, 0));
         Check(session.TakeInitiative(At(75)) is null && session.TakeInitiative(At(80)) is null, "No takeoff clearance before the aircraft has waited");
-        session.TakeInitiative(At(86));
-        var takeoff = session.TakeInitiative(At(88));
+        Check(session.TakeInitiative(At(88)) is null && !session.OperationalActions.Contains(CopilotAction.Takeoff),
+            "ATC hold-short instruction alone cannot authorize takeoff");
+        Send(session, CopilotAction.HoldingShort);
+        Check(session.TakeInitiative(At(90)) is null, "Confirmed hold short still waits for a ready report");
+        var takeoff = Send(session, CopilotAction.Takeoff);
         Check(takeoff is { Controller: "EDDB Tower" } && takeoff.Message.Contains("cleared for takeoff") && session.TakeoffCleared,
-            "ATC clears the aircraft for takeoff on its own");
+            "ATC clears takeoff after the pilot reports ready");
 
         session.UpdateAircraft(Pos(eddb.Latitude, eddb.Longitude, 1500, false, 160));
         Check(session.TakeInitiative(At(95)) is null && session.TakeInitiative(At(110)) is null, "Radar contact waits until the aircraft is airborne for a while");
@@ -132,15 +149,15 @@ internal static class AtcInitiativeTests
         var atHold = Pos(crewRunway.Latitude, crewRunway.Longitude, eddb.ElevationFeet, true, 5);
         crewSession.UpdateAircraft(atHold);
         auto.Next(crewSession, atHold, At(50));
-        Check(auto.Next(crewSession, atHold, At(55)) == CopilotAction.HoldingShort, "Copilot reports holding short");
-        Send(crewSession, CopilotAction.HoldingShort);
+        Check(auto.Next(crewSession, atHold, At(55)) is null, "Copilot waits for the pilot to confirm the hold-short point");
 
         var waiting = Pos(crewRunway.Latitude, crewRunway.Longitude, eddb.ElevationFeet, true, 0);
         crewSession.UpdateAircraft(waiting);
         auto.Next(crewSession, waiting, At(60));
         Check(auto.Next(crewSession, waiting, At(64)) is null, "Copilot is not ready for departure right away");
         auto.Next(crewSession, waiting, At(68));
-        Check(auto.Next(crewSession, waiting, At(73)) == CopilotAction.Takeoff, "Copilot reports ready for departure after waiting at the runway");
+        Send(crewSession, CopilotAction.HoldingShort);
+        Check(auto.Next(crewSession, waiting, At(73)) is null, "Copilot does not report ready without the pilot");
         Send(crewSession, CopilotAction.Takeoff);
 
         var climbing = Pos(eddb.Latitude, eddb.Longitude, 1500, false, 160);

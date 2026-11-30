@@ -17,7 +17,7 @@ internal sealed class FlightOperations
     private RunwayEnd? departureRunway, arrivalRunway;
     private readonly HashSet<string> initiated = [];
     private readonly Dictionary<string, DateTimeOffset> dueSince = [];
-    private DateTimeOffset? stationarySince, airborneSince, lastInitiativeAt;
+    private DateTimeOffset? airborneSince, lastInitiativeAt;
 
     public FlightOperations(AirportDirectory? airports) => this.airports = airports;
     public FlightSituation Situation { get; private set; } = new(FlightStage.Unavailable, null, null, null, null);
@@ -31,7 +31,7 @@ internal sealed class FlightOperations
         departureRunway = arrivalRunway = null;
         initiated.Clear();
         dueSince.Clear();
-        stationarySince = airborneSince = lastInitiativeAt = null;
+        airborneSince = lastInitiativeAt = null;
         Situation = new(FlightStage.Unavailable, null, null, null, null);
     }
 
@@ -43,6 +43,10 @@ internal sealed class FlightOperations
         double? departureDistance = Distance(plan.Departure);
         double? arrivalDistance = Distance(plan.Arrival);
         destinationElevation = airports?.Find(plan.Arrival)?.ElevationFeet ?? 0;
+        if (!motion.OnGround && !takeoff && departureDistance is <= 5 &&
+            (motion.GroundSpeedKt < 35 ||
+             sample.AltitudeFeet - (airports?.Find(plan.Departure)?.ElevationFeet ?? 0) < 75))
+            return Situation = new(FlightStage.Unavailable, departureDistance, arrivalDistance, null, null);
         if (motion.OnGround && departureDistance is <= 5 && !arrivalObserved) departureObserved = true;
         if (!motion.OnGround && arrivalDistance is <= 12 && (!departureObserved || departureDistance is > 5 || plan.Departure == plan.Arrival && takeoff))
             airborneNearDestination = true;
@@ -54,6 +58,7 @@ internal sealed class FlightOperations
             initiated.Remove("approach"); initiated.Remove("approach-runway"); initiated.Remove("landing"); initiated.Remove("vacated");
             arrivalRunway = null;
         }
+        if (!motion.OnGround || motion.GroundSpeedKt > 18) holdingShort = false;
         var stage = motion.OnGround
             ? arrivalObserved ? FlightStage.Arrived : motion.GroundSpeedKt > 2 ? FlightStage.GroundRoll : FlightStage.Parked
             : arrivalDistance is <= 30 && sample.AltitudeFeet - destinationElevation <= 12000 && (arrivalDistance < departureDistance || airborneNearDestination || !departureObserved)
@@ -69,7 +74,9 @@ internal sealed class FlightOperations
         string? planned = airport is null ? null : atDestination ? plan.ArrivalRunway : plan.DepartureRunway;
         RunwayEnd? assigned = atDestination ? arrivalRunway : departureRunway;
         RunwayEnd? suggested = airport is null ? null : FindRunway(airport, planned, assigned, motion);
-        return Situation = new(stage, departureDistance, arrivalDistance, airport, suggested, planned);
+        Situation = new(stage, departureDistance, arrivalDistance, airport, suggested, planned);
+        if (!NearRunway()) holdingShort = false;
+        return Situation;
     }
 
     private RunwayEnd? FindRunway(string airport, string? planned, RunwayEnd? assigned, AircraftMotion motion)
@@ -83,12 +90,12 @@ internal sealed class FlightOperations
     {
         if (Situation.Stage is FlightStage.Parked or FlightStage.GroundRoll && Situation.DepartureDistance is <= 5 && departureAuthorized)
         {
-            if (!pushback && Situation.Stage == FlightStage.Parked) yield return CopilotAction.Pushback;
+            if (!pushback && !taxiInstructions && Situation.Stage == FlightStage.Parked) yield return CopilotAction.Pushback;
             if (Situation.SuggestedRunway is not null && !takeoff)
             {
-                if (!holdingShort) yield return CopilotAction.Taxi;
-                if (NearRunway()) yield return CopilotAction.HoldingShort;
-                if (holdingShort && NearRunway()) yield return CopilotAction.Takeoff;
+                if (!taxiInstructions) yield return CopilotAction.Taxi;
+                if (taxiInstructions && !holdingShort && NearRunway()) yield return CopilotAction.HoldingShort;
+                if (holdingShort && NearRunway() && position!.Motion!.GroundSpeedKt < 2) yield return CopilotAction.Takeoff;
             }
         }
         if (Situation.Stage == FlightStage.EnRoute)
@@ -262,16 +269,11 @@ internal sealed class FlightOperations
             departureRunway ??= Situation.SuggestedRunway;
             return Say("taxi", $"{dep} Ground", $"taxi to runway {runway}, {wind}. Use the airport chart for routing and hold short of the runway.");
         }
-        if (Ready("holdshort", departureAuthorized && taxiInstructions && !holdingShort && !takeoff && NearRunway(), 2))
+        if (Ready("holdshort", departureAuthorized && taxiInstructions && !sentHoldingNotice && !holdingShort && !takeoff && NearRunway(), 2))
         {
             departureRunway ??= Situation.SuggestedRunway;
-            holdingShort = sentHoldingNotice = true;
+            sentHoldingNotice = true;
             return Say("holdshort", $"{dep} Ground", $"hold short runway {runway}.");
-        }
-        if (Ready("takeoff", holdingShort && !takeoff && NearRunway() && StationaryFor(now) >= 10, 2))
-        {
-            takeoff = true;
-            return Say("takeoff", $"{dep} Tower", $"{wind}, runway {runway}, cleared for takeoff. Contact departure when airborne.");
         }
         bool departing = Situation.DepartureDistance is <= 25;
         if (Ready("radar", Situation.Stage == FlightStage.EnRoute && !checkedIn && AirborneFor(now) >= 20, departing ? 2 : delay))
@@ -314,12 +316,10 @@ internal sealed class FlightOperations
 
     private void TrackMotion(DateTimeOffset now)
     {
-        if (position?.Motion is not { } motion) { stationarySince = airborneSince = null; return; }
-        if (motion.OnGround && motion.GroundSpeedKt < 1) stationarySince ??= now; else stationarySince = null;
-        if (!motion.OnGround) airborneSince ??= now; else airborneSince = null;
+        if (position?.Motion is not { } motion) { airborneSince = null; return; }
+        if (Situation.Stage is FlightStage.EnRoute or FlightStage.Arrival) airborneSince ??= now; else airborneSince = null;
     }
 
-    private double StationaryFor(DateTimeOffset now) => stationarySince is { } since ? (now - since).TotalSeconds : 0;
     private double AirborneFor(DateTimeOffset now) => airborneSince is { } since ? (now - since).TotalSeconds : 0;
 
     public RadioReply? TakeSurfaceNotice(FlightPlan plan, FlightRules rules, RadioPhase phase, bool departureAuthorized)
@@ -396,7 +396,7 @@ internal sealed class FlightOperations
 
     private bool NearRunway() => position is { Motion.OnGround: true, Motion.GroundSpeedKt: <= 18 } &&
         Situation.SuggestedRunway is { } end &&
-        AirportDirectory.DistanceNm(position.Latitude, position.Longitude, end.Latitude, end.Longitude) <= 0.8;
+        AirportDirectory.DistanceNm(position.Latitude, position.Longitude, end.Latitude, end.Longitude) <= 0.25;
 
     private double? Distance(string code) => position is { } sample && airports?.Find(code) is { } airport
         ? AirportDirectory.DistanceNm(sample.Latitude, sample.Longitude, airport.Latitude, airport.Longitude) : null;

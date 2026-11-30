@@ -111,6 +111,7 @@ flight.Receive("request taxi");
 flight.UpdateAircraft(Sample(east.Latitude, east.Longitude, true, 3, wind: 250));
 Check(flight.Situation.SuggestedRunway?.Designator == east.Designator, "Taxi runway remains assigned after wind shift");
 Check(flight.TakeSurfaceNotice()?.Message.Contains("hold short runway") == true && flight.TakeSurfaceNotice() is null, "Ground calls hold short once after taxi instructions");
+flight.UpdateAircraft(Sample(east.Latitude, east.Longitude, true, 0, wind: 250));
 flight.Receive("holding short");
 Check(flight.Receive("ready for departure, runway clear").Message.Contains("cleared for takeoff"), "Hold-short and clear-runway report unlock takeoff");
 flight.UpdateAircraft(Sample(berlin.Latitude - 0.12, berlin.Longitude, false, 240, altitude: 12000));

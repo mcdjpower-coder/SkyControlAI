@@ -1,7 +1,7 @@
 namespace SkyControl;
 
 /// <summary>
-/// Der Copilot erledigt den Funkverkehr von selbst: Wetter, Freigabe, Pushback, Rollen, Rollhalt, Startbereitschaft,
+/// Der Copilot erledigt den Funkverkehr von selbst: Wetter, Freigabe, Pushback, Rollen,
 /// Erstkontakt, Sinkflug, Anflug, Final und Piste verlassen. Er ruft zur passenden Zeit, mit Reaktionsverzögerung
 /// und Abstand zwischen zwei Rufen, und jeden Ruf nur einmal.
 /// </summary>
@@ -9,7 +9,7 @@ public sealed class CopilotAutomation
 {
     private readonly Dictionary<CopilotAction, DateTimeOffset> dueSince = [];
     private readonly HashSet<CopilotAction> done = [];
-    private DateTimeOffset? lastCallAt, stationarySince, airborneSince;
+    private DateTimeOffset? lastCallAt, airborneSince;
     private bool moved;
 
     /// <summary>Reaktionszeit, bevor der Copilot einen fälligen Ruf absetzt.</summary>
@@ -22,7 +22,7 @@ public sealed class CopilotAutomation
     {
         dueSince.Clear();
         done.Clear();
-        lastCallAt = stationarySince = airborneSince = null;
+        lastCallAt = airborneSince = null;
         moved = false;
     }
 
@@ -31,19 +31,17 @@ public sealed class CopilotAutomation
     {
         if (session.Phase == RadioPhase.WaitingForPlan || position?.Motion is not { } motion)
         {
-            stationarySince = airborneSince = null;
+            airborneSince = null;
             return null;
         }
-        if (motion.OnGround && motion.GroundSpeedKt < 1) stationarySince ??= now; else stationarySince = null;
         if (!motion.OnGround) airborneSince ??= now; else airborneSince = null;
         if (motion.OnGround && motion.GroundSpeedKt > 2) moved = true;
-        double stationary = stationarySince is { } still ? (now - still).TotalSeconds : 0;
         double airborne = airborneSince is { } up ? (now - up).TotalSeconds : 0;
 
         var state = session.Situation;
         var available = session.OperationalActions.ToHashSet();
         var candidates = new List<CopilotAction>();
-        if (!motion.OnGround)
+        if (!motion.OnGround && state.Stage is FlightStage.EnRoute or FlightStage.Arrival)
         {
             if (session.NextAirborneCall is { } next)
             {
@@ -67,15 +65,13 @@ public sealed class CopilotAutomation
             {
                 if (available.Contains(CopilotAction.Pushback) && readyToDepart && state.Stage == FlightStage.Parked && !moved) candidates.Add(CopilotAction.Pushback);
                 if (available.Contains(CopilotAction.Taxi) && state.Stage == FlightStage.GroundRoll) candidates.Add(CopilotAction.Taxi);
-                if (moved && available.Contains(CopilotAction.HoldingShort)) candidates.Add(CopilotAction.HoldingShort);
-                if (moved && available.Contains(CopilotAction.Takeoff) && stationary >= 8) candidates.Add(CopilotAction.Takeoff);
             }
         }
         else if (state.Stage == FlightStage.Arrived && available.Contains(CopilotAction.RunwayVacated) && motion.GroundSpeedKt <= 25)
             candidates.Add(CopilotAction.RunwayVacated);
 
         foreach (var stale in dueSince.Keys.Where(action => !candidates.Contains(action)).ToList()) dueSince.Remove(stale);
-        done.RemoveWhere(action => !candidates.Contains(action) && action != CopilotAction.VfrDeparture);
+        done.RemoveWhere(action => !candidates.Contains(action) && action is not (CopilotAction.VfrDeparture or CopilotAction.DepartureWeather or CopilotAction.ArrivalWeather));
         if (state.Stage != FlightStage.Parked || session.DepartureCleared) done.Remove(CopilotAction.VfrDeparture);
 
         bool gapElapsed = lastCallAt is not { } last || now - last >= MinimumGap;
