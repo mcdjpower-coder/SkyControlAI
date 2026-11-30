@@ -10,6 +10,37 @@ internal sealed class FlightOperations
     private readonly AirportDirectory? airports;
     private AircraftPosition? position;
     private double destinationElevation;
+    private bool centerContact, hasCruiseAltitude;
+    public (string Station, int Feet, string Instruction)? PendingAltitude { get; private set; }
+
+    private string AltitudeInstruction(string station, int feet, string verb)
+    {
+        string level = feet >= 18000 ? $"flight level {feet / 100}" : $"{feet} feet";
+        string instruction = $"{verb} {level}";
+        PendingAltitude = (station, feet, instruction);
+        return $"{instruction}. Read back altitude.";
+    }
+
+    public void ConfirmAltitude() => PendingAltitude = null;
+
+    private string ContactInstruction(FlightPlan plan, string station, bool departure)
+    {
+        checkedIn = true;
+        centerContact = !departure;
+        if (flightRules != FlightRules.Ifr) return "Continue on your flight planned route.";
+        if (PendingAltitude is { } pending) return $"{pending.Instruction}. Read back altitude.";
+        if (!departure && plan.CruiseAltitudeFeet is null) return "Continue on your flight planned route.";
+        int initial = RoundUpAltitude((airports?.Find(plan.Departure)?.ElevationFeet ?? 0) + 4000);
+        int target = departure ? Math.Min(initial, plan.CruiseAltitudeFeet ?? initial) : plan.CruiseAltitudeFeet!.Value;
+        double actual = position?.AltitudeFeet ?? target;
+        string verb = actual + 250 < target ? "climb and maintain" : actual - 250 > target ? "descend and maintain" : "maintain";
+        return AltitudeInstruction(station, target, verb);
+    }
+
+    private static int RoundUpAltitude(double feet) => (int)Math.Ceiling(feet / 1000) * 1000;
+    private int DescentTarget => RoundUpAltitude(destinationElevation + 4000);
+    private FlightRules flightRules;
+    public void SetRules(FlightRules rules) => flightRules = rules;
     private bool airborneNearDestination, departureObserved, arrivalObserved;
     private bool checkedIn, descentAcknowledged, sentCenterNotice, sentDescentNotice, sentApproachNotice;
     private bool pushback, taxiInstructions, holdingShort, takeoff, approach, landing, runwayVacated;
@@ -26,7 +57,8 @@ internal sealed class FlightOperations
     {
         airborneNearDestination = departureObserved = arrivalObserved = pushback = holdingShort = takeoff = approach = landing = false;
         checkedIn = descentAcknowledged = sentCenterNotice = sentDescentNotice = sentApproachNotice = false;
-        taxiInstructions = runwayVacated = false;
+        taxiInstructions = runwayVacated = centerContact = false;
+        PendingAltitude = null;
         sentDeliveryNotice = sentGroundNotice = sentHoldingNotice = sentFinalNotice = sentVacatedNotice = false;
         departureRunway = arrivalRunway = null;
         initiated.Clear();
@@ -38,6 +70,7 @@ internal sealed class FlightOperations
     public FlightSituation Update(FlightPlan? plan, AircraftPosition? sample)
     {
         position = sample;
+        hasCruiseAltitude = plan?.CruiseAltitudeFeet is not null;
         if (plan is null || sample?.Motion is not { } motion)
             return Situation = new(FlightStage.Unavailable, null, null, null, null);
         double? departureDistance = Distance(plan.Departure);
@@ -101,7 +134,7 @@ internal sealed class FlightOperations
         if (Situation.Stage == FlightStage.EnRoute)
         {
             if (Situation.DepartureDistance is <= 25 && !checkedIn) yield return CopilotAction.DepartureContact;
-            yield return CopilotAction.CenterContact;
+            if (!centerContact) yield return CopilotAction.CenterContact;
             if (checkedIn)
             {
                 yield return CopilotAction.PositionReport;
@@ -152,8 +185,7 @@ internal sealed class FlightOperations
                 takeoff = true;
                 return Reply($"runway {runway}, cleared for takeoff. Contact departure when airborne.");
             case CopilotAction.CenterContact:
-                checkedIn = true;
-                return Reply($"radar contact, {Level()}. Continue on your flight planned route.");
+                return Reply($"radar contact, {Level()}. {ContactInstruction(plan, station, departure: false)}");
             case CopilotAction.PositionReport:
                 return Reply(Situation.ArrivalDistance is { } distance
                     ? $"position received, {Level()}, {distance:0} miles from destination. Continue as planned."
@@ -163,10 +195,11 @@ internal sealed class FlightOperations
                     return Reply("stand by for descent. Continue at your present flight level.");
                 descentAcknowledged = true;
                 sentDescentNotice = true;
-                return Reply("descend at pilot's discretion on your planned arrival. Advise when ready to contact approach.");
+                return Reply(flightRules == FlightRules.Ifr && position!.AltitudeFeet > DescentTarget + 250
+                    ? AltitudeInstruction(station, DescentTarget, "descend and maintain")
+                    : "descend at pilot's discretion on your planned arrival. Advise when ready to contact approach.");
             case CopilotAction.DepartureContact:
-                checkedIn = true;
-                return Reply($"radar contact, altitude {Math.Round(position!.AltitudeFeet / 100) * 100:0} feet. Continue on your flight planned route.");
+                return Reply($"radar contact, altitude {Math.Round(position!.AltitudeFeet / 100) * 100:0} feet. {ContactInstruction(plan, station, departure: true)}");
             case CopilotAction.Approach:
                 arrivalRunway ??= Situation.SuggestedRunway;
                 approach = true;
@@ -189,7 +222,7 @@ internal sealed class FlightOperations
     }
 
     public string CurrentStation(FlightPlan plan) => Situation.Stage == FlightStage.Arrival
-        ? $"{plan.Arrival} Approach" : "Streckenflugstelle";
+        ? $"{plan.Arrival} Approach" : "Center";
 
     public CopilotAction? NextAirborneCall => Situation.Stage switch
     {
@@ -199,6 +232,7 @@ internal sealed class FlightOperations
         FlightStage.EnRoute when !checkedIn && Situation.DepartureDistance is <= 25 => CopilotAction.DepartureContact,
         FlightStage.EnRoute when !checkedIn => CopilotAction.CenterContact,
         FlightStage.EnRoute when !descentAcknowledged && NearDescentWindow() => CopilotAction.Descent,
+        FlightStage.EnRoute when !centerContact && PendingAltitude is null && hasCruiseAltitude && Situation.DepartureDistance is > 25 => CopilotAction.CenterContact,
         FlightStage.EnRoute => CopilotAction.PositionReport,
         _ => null
     };
@@ -279,13 +313,20 @@ internal sealed class FlightOperations
         if (Ready("radar", Situation.Stage == FlightStage.EnRoute && !checkedIn && AirborneFor(now) >= 20, departing ? 2 : delay))
         {
             checkedIn = sentCenterNotice = true;
-            return Say("radar", departing ? $"{dep} Departure" : CurrentStation(plan), $"radar contact, {Level()}. Continue on your flight planned route.");
+            string station = departing ? $"{dep} Departure" : CurrentStation(plan);
+            return Say("radar", station, $"radar contact, {Level()}. {ContactInstruction(plan, station, departing)}");
         }
+        if (Ready("center-handoff", checkedIn && !centerContact && PendingAltitude is null && hasCruiseAltitude &&
+            Situation.Stage == FlightStage.EnRoute && !departing && !NearDescentWindow(), 4))
+            return Say("center-handoff", $"{dep} Departure", "contact Center.");
         if (Ready("descent", Situation.Stage == FlightStage.EnRoute && checkedIn && !descentAcknowledged && NearDescentWindow(), delay))
         {
             descentAcknowledged = sentDescentNotice = true;
             string distance = Situation.ArrivalDistance is { } miles ? $", {miles:0} miles from destination" : "";
-            return Say("descent", CurrentStation(plan), $"descend at pilot's discretion on your planned arrival{distance}.");
+            string station = CurrentStation(plan);
+            return Say("descent", station, flightRules == FlightRules.Ifr && position!.AltitudeFeet > DescentTarget + 250
+                ? AltitudeInstruction(station, DescentTarget, "descend and maintain")
+                : $"descend at pilot's discretion on your planned arrival{distance}.");
         }
         if (Ready("approach", Situation.Stage == FlightStage.Arrival && !approach, delay))
         {

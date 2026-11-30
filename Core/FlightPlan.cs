@@ -14,12 +14,13 @@ public sealed class FlightPlan
     public string Arrival { get; }
     public string Callsign { get; }
     public string Route { get; }
+    public int? CruiseAltitudeFeet { get; }
     public string? DepartureRunway { get; }
     public string? ArrivalRunway { get; }
     public IReadOnlyList<RouteFix> Fixes { get; }
 
     public FlightPlan(string departure, string arrival, string callsign, string route,
-        string? departureRunway = null, string? arrivalRunway = null, IReadOnlyList<RouteFix>? fixes = null)
+        string? departureRunway = null, string? arrivalRunway = null, IReadOnlyList<RouteFix>? fixes = null, int? cruiseAltitudeFeet = null)
     {
         Departure = NormalizeAirport(departure);
         Arrival = NormalizeAirport(arrival);
@@ -27,6 +28,7 @@ public sealed class FlightPlan
         if (!Regex.IsMatch(Callsign, "^[A-Z0-9-]{2,12}$"))
             throw new FormatException("Das Rufzeichen muss 2 bis 12 Buchstaben, Ziffern oder Bindestriche enthalten.");
         Route = route.Trim();
+        CruiseAltitudeFeet = cruiseAltitudeFeet is >= 1000 and <= 60000 ? cruiseAltitudeFeet : null;
         Fixes = fixes?.ToArray() ?? [];
         DepartureRunway = NormalizeRunway(departureRunway) ?? RunwayInRoute(Route, Departure);
         ArrivalRunway = NormalizeRunway(arrivalRunway) ?? RunwayInRoute(Route, Arrival, useLast: true);
@@ -109,7 +111,8 @@ string departure = Field("origin", "icao_code").Trim().ToUpperInvariant();
             fixes.Add(new RouteFix(ident, lat, lon));
         }
         return new FlightPlan(departure, arrival, callsign, string.IsNullOrWhiteSpace(route) ? ifps : route,
-            PlannedRunway("origin", departure, false), PlannedRunway("destination", arrival, true), fixes);
+            PlannedRunway("origin", departure, false), PlannedRunway("destination", arrival, true), fixes,
+            int.TryParse(Field("general", "initial_altitude"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int cruise) ? cruise : null);
     }
 }
 

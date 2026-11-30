@@ -83,10 +83,16 @@ internal static class AtcInitiativeTests
         var radar = session.TakeInitiative(At(118));
         Check(radar is { Controller: "EDDB Departure" } && radar.Message.Contains("radar contact, altitude 1500 feet"), "ATC establishes radar contact after takeoff");
 
+        Check(radar!.Message.Contains("climb and maintain 5000 feet") &&
+            session.Receive("climb and maintain 6000 feet").Message.Contains("negative") &&
+            session.AltitudeReadback is not null &&
+            Send(session, CopilotAction.AltitudeReadback).Message.Contains("readback correct") &&
+            session.AltitudeReadback is null, "Departure gives a concrete climb clearance and corrects a wrong readback");
+
         session.UpdateAircraft(Pos(eddf.Latitude + 90 / 60.0, eddf.Longitude, 35000, false, 450));
         session.TakeInitiative(At(130));
         var descent = session.TakeInitiative(At(144));
-        Check(descent is not null && descent.Message.Contains("descend at pilot's discretion") && descent.Message.Contains("90 miles"),
+        Check(descent is not null && descent.Message.Contains("descend and maintain 5000 feet"),
             "ATC gives the descent clearance near the destination");
 
         session.UpdateAircraft(Pos(eddf.Latitude + 20 / 60.0, eddf.Longitude, 7000, false, 250));

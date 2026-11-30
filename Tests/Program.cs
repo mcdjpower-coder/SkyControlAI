@@ -238,13 +238,24 @@ var palma = directory.Find("LEPA")!;
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.9, palma.Longitude, false, 370, altitude: 34200));
 Check(airborne.NextAirborneCall == CopilotAction.Descent && airborne.TakeAirborneNotice()?.Message.Contains("ready for descent") == true &&
     airborne.TakeAirborneNotice() is null, "Approaching estimated descent window prompts once");
-Check(airborne.Receive("request descent").Message.Contains("pilot's discretion"), "Descent can be acknowledged near destination");
+Check(airborne.Receive("request descent").Message.Contains("descend and maintain"), "Descent assigns a concrete altitude near destination");
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.05, palma.Longitude, false, 350, altitude: 30000));
 Check(airborne.Situation.Stage == FlightStage.EnRoute, "High over destination does not count as approach");
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.05, palma.Longitude, false, 185, altitude: 7000));
 Check(airborne.NextAirborneCall == CopilotAction.Approach &&
     airborne.TakeAirborneNotice()?.Controller == "LEPA Approach" && !airborne.OperationalActions.Contains(CopilotAction.Landing),
     "Arrival uses the destination controller and requires the landing envelope");
+
+var plannedCruise = Parse(xml.Replace("<route>DCT</route>", "<route>DCT</route><initial_altitude>34000</initial_altitude>"));
+Check(plannedCruise.CruiseAltitudeFeet == 34000, "SimBrief import retains planned cruise altitude");
+var centerCruise = new RadioSession(directory);
+centerCruise.SetPlan(plannedCruise, FlightRules.Ifr);
+centerCruise.UpdateAircraft(Sample(51, 11, false, 320, altitude: 6200));
+Check(centerCruise.Receive("center contact").Message.Contains("climb and maintain flight level 340") &&
+    centerCruise.Receive("maintain 34000 feet").Message.Contains("negative") &&
+    centerCruise.Receive("maintain FL340").Message.Contains("readback correct") &&
+    !centerCruise.OperationalActions.Contains(CopilotAction.CenterContact),
+    "Center assigns planned flight level once and requires a flight-level readback");
 
 Check(new AircraftPosition(49, 9, 34316, new AircraftMotion(false, 460, 200, 310, 23, 34000)).RadioLevel
     == "flight level 340", "A flight level report uses pressure altitude, not geometric height");

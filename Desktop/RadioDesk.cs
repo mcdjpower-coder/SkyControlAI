@@ -192,6 +192,8 @@ internal sealed class RadioDesk : UserControl
             options.Add(new(CopilotAction.DepartureWeather, "Wetter am Abflugplatz"));
             options.Add(new(CopilotAction.ArrivalWeather, "Wetter am Zielplatz"));
         }
+        if (session.AltitudeReadback is not null)
+            options.Add(new(CopilotAction.AltitudeReadback, "Höhenfreigabe zurücklesen"));
         activeOperations = session.OperationalActions.ToArray();
         foreach (var action in activeOperations)
         {
@@ -277,7 +279,12 @@ internal sealed class RadioDesk : UserControl
         if (preferences.Current.AtcInitiative)
         {
             // Der ATC meldet sich von selbst, wenn weder Pilot noch Copilot rechtzeitig rufen.
-            if (session.TakeInitiative(now) is { } initiative) Reply(initiative.Controller, initiative.Message);
+            if (session.TakeInitiative(now) is { } initiative)
+            {
+                Reply(initiative.Controller, initiative.Message);
+                RefreshCopilotOptions();
+                UpdatePhase();
+            }
         }
         else
         {
@@ -296,6 +303,13 @@ internal sealed class RadioDesk : UserControl
                 }
                 Reply(notice.Controller, notice.Message);
             }
+        }
+
+        if (preferences.Current.AutoCopilot && autoReadback.Checked &&
+            session.CopilotTransmission(CopilotAction.AltitudeReadback) is { } altitudeReadback)
+        {
+            _ = SendAsync(altitudeReadback, copilot: true);
+            return;
         }
 
         if (!preferences.Current.AutoCopilot ||
@@ -320,7 +334,9 @@ internal sealed class RadioDesk : UserControl
         Append(copilot ? $"Copilot · {session.Pilot}" : session.Pilot, transmission.Trim(), Color.FromArgb(110, 214, 255));
         if (copilot && voiceEnabled.Checked) _ = SpeakAsync(transmission, copilot: true);
         RadioPhase previous = session.Phase;
+        var previousAltitudeReadback = session.AltitudeReadback;
         var response = session.Receive(transmission);
+        if (previousAltitudeReadback != session.AltitudeReadback) RefreshCopilotOptions();
         if (previous != session.Phase || !activeOperations.SequenceEqual(session.OperationalActions)) RefreshCopilotOptions();
         UpdatePhase();
         if (response.WeatherAirport is not { } airport)
@@ -430,7 +446,9 @@ internal sealed class RadioDesk : UserControl
 
     private void UpdatePhase()
     {
-        string message = session.NextAirborneCall switch
+        string message = session.AltitudeReadback is { } pending
+            ? $"Höhenfreigabe zurücklesen · {pending}"
+            : session.NextAirborneCall switch
         {
             CopilotAction.CenterContact => "Nächster Funkschritt: Streckenflugstelle kontaktieren",
             CopilotAction.DepartureContact => "Nächster Funkschritt: Abflug und Höhe melden",
