@@ -3,7 +3,7 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace SkyControl;
 
-public sealed record Airport(string Code, string Name, double Latitude, double Longitude, double ElevationFeet = 0);
+public sealed record Airport(string Code, string Name, double Latitude, double Longitude, double ElevationFeet = 0, string Type = "");
 public sealed record RunwayEnd(string Designator, double Latitude, double Longitude, double Heading, int LengthFeet);
 
 public sealed class AirportDirectory
@@ -24,7 +24,7 @@ public sealed class AirportDirectory
                 !Number(row, airportColumns, "latitude_deg", out double lat) ||
                 !Number(row, airportColumns, "longitude_deg", out double lon)) continue;
             Number(row, airportColumns, "elevation_ft", out double elevation);
-            airports[code] = new Airport(code, Value(row, airportColumns, "name"), lat, lon, elevation);
+            airports[code] = new Airport(code, Value(row, airportColumns, "name"), lat, lon, elevation, Value(row, airportColumns, "type"));
         }
 
         using var runwayFile = Parser(Path.Combine(directory, "runways.csv"));
@@ -51,6 +51,7 @@ public sealed class AirportDirectory
         }
     }
 
+    public IEnumerable<Airport> MapAirports => airports.Values;
     public Airport? Find(string code) => airports.GetValueOrDefault(code);
     public IReadOnlyList<RunwayEnd> Runways(string code) =>
         runways.TryGetValue(code, out var ends) ? ends : [];

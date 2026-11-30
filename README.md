@@ -126,3 +126,17 @@ Catering, Betankung und Gepäck lassen sich am Abflugplatz unter
 ein Bodenservice oder Boarding läuft, warten ATC- und Copilot-Automatik
 mit dem Pushback. Der Bodenservice verändert Simulatorbeladung und
 Tankinhalt nicht.
+
+## Flugkarte
+
+Die Flugübersicht zeichnet die SimBrief-Strecke und GPS-Spur auf einer
+lokalen Natural-Earth-Karte. Flughäfen und Pisten, MSFS-Verkehr und Ortsnamen
+lassen sich einzeln einblenden. Die Pisten erscheinen beim Hineinzoomen.
+Ein Klick auf einen Flughafen lädt dessen METAR. Die Taste **Flugzeug**
+zentriert die Karte auf die Live-Position.
+
+Optionale Dateien unter `Data/` aus Natural Earth Vector v5.1.2 (Ordner
+`geojson/`): `ne_50m_land.geojson`,
+`ne_50m_admin_0_boundary_lines_land.geojson`, `ne_50m_lakes.geojson`
+und `ne_50m_populated_places_simple.geojson`. Ohne die detailreicheren
+Land- und Grenzdateien verwendet die Karte die vorhandenen 1:110m-Dateien.
