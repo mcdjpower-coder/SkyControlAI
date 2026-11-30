@@ -41,7 +41,7 @@ internal sealed class FlightBoard : UserControl
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 110));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         var title = DeskTheme.Label("Flugübersicht", 24, true);
         title.Location = new Point(0, 0);
@@ -66,9 +66,9 @@ internal sealed class FlightBoard : UserControl
         var zoomIn = new Button { Text = "+", Width = 34, AccessibleName = "Karte vergrößern" };
         var fit = new Button { Text = "Einpassen", AutoSize = true };
         foreach (var button in new[] { zoomOut, zoomIn, fit }) DeskTheme.Button(button);
-        zoomOut.Click += (_, _) => plot.Zoom(0.7);
-        zoomIn.Click += (_, _) => plot.Zoom(1.4);
-        fit.Click += (_, _) => plot.Zoom(0);
+        zoomOut.Click += (_, _) => { if (terrain.Visible) terrain.ZoomBy(0.7); else plot.Zoom(0.7); };
+        zoomIn.Click += (_, _) => { if (terrain.Visible) terrain.ZoomBy(1.4); else plot.Zoom(1.4); };
+        fit.Click += (_, _) => { if (terrain.Visible) terrain.ResetView(); else plot.Zoom(0); };
         CheckBox Layer(string name, Action<bool> set)
         {
             var item = new CheckBox { Text = name, Checked = true, AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
@@ -77,16 +77,19 @@ internal sealed class FlightBoard : UserControl
         }
         var center = new Button { Text = "Flugzeug", AutoSize = true, AccessibleName = "Karte auf Flugzeug zentrieren" };
         DeskTheme.Button(center);
-        center.Click += (_, _) => plot.CenterAircraft();
+        center.Click += (_, _) => { if (terrain.Visible) terrain.CenterAircraft(); else plot.CenterAircraft(); };
         var switchMap = new Button { Text = "3D-Gelände", AutoSize = true };
+        var airportFeatures = new Button { Text = "Flughafendetails", AutoSize = true, Visible = false };
+        DeskTheme.Button(airportFeatures);
+        airportFeatures.Click += async (_, _) => await terrain.ShowAirportFeaturesAsync();
         DeskTheme.Button(switchMap);
         switchMap.Click += async (_, _) =>
         {
             bool showTerrain = !terrain.Visible;
             terrain.Visible = showTerrain;
             plot.Visible = !showTerrain;
+            airportFeatures.Visible = showTerrain;
             switchMap.Text = showTerrain ? "2D-Flugkarte" : "3D-Gelände";
-            zoomOut.Enabled = zoomIn.Enabled = fit.Enabled = center.Enabled = !showTerrain;
             if (!showTerrain) return;
             terrain.BringToFront();
             var nearest = latest is { } position
@@ -95,7 +98,7 @@ internal sealed class FlightBoard : UserControl
                 : null;
             if ((terrainAirport ?? nearest ?? destination) is { } selected) await terrain.ShowAirportAsync(selected);
         };
-        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap,
+        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap, airportFeatures,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
             Layer("Orte", value => plot.ShowCities = value)]);
         grid.Controls.Add(footer, 0, 2);

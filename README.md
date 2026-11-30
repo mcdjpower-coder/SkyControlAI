@@ -145,6 +145,6 @@ Mit **3D-Gelände** kann die Umgebung des zuletzt angeklickten, des
 nächstgelegenen oder des Zielflughafens betrachtet werden. Die Höhenkacheln
 werden bei Bedarf aus dem öffentlichen Mapzen-Terrain-Datensatz auf AWS
 geladen. Pisten werden aus den Flughafen-Daten darüber gezeichnet.
-Ziehen mit der linken Maustaste dreht die Ansicht.
+Das Mausrad zoomt, Ziehen links verschiebt und Ziehen rechts dreht die Ansicht. Mit **Flughafendetails** werden die in OpenStreetMap erfassten Rollwege, Vorfelder und Gebäude im Nahbereich des gewählten Flughafens geladen.
 
 Die aktuelle SimConnect-Abfrage liefert keine verlässliche Spieleridentität. Die Karte zeigt diesen Status und blendet gemischte Simulatorziele aus. Die separat schaltbaren Funkhinweise verwenden weiterhin die MSFS-Verkehrsdaten.
