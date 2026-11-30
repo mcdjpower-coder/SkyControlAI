@@ -141,12 +141,6 @@ Optionale Dateien unter `Data/` aus Natural Earth Vector v5.1.2 (Ordner
 und `ne_50m_populated_places_simple.geojson`. Ohne die detailreicheren
 Land- und Grenzdateien verwendet die Karte die vorhandenen 1:110m-Dateien.
 
-Mit **3D-Gelände** kann die Umgebung des zuletzt angeklickten, des
-nächstgelegenen oder des Zielflughafens betrachtet werden. Die Höhenkacheln
-werden bei Bedarf aus dem öffentlichen Mapzen-Terrain-Datensatz auf AWS
-geladen. Pisten werden aus den Flughafen-Daten darüber gezeichnet.
-Das Mausrad zoomt, Ziehen links verschiebt und Ziehen rechts dreht die Ansicht. Mit **Flughafendetails** werden die in OpenStreetMap erfassten Rollwege, Vorfelder und Gebäude im Nahbereich des gewählten Flughafens geladen.
-
 Die aktuelle SimConnect-Abfrage liefert keine verlässliche Spieleridentität. Die Karte zeigt diesen Status und blendet gemischte Simulatorziele aus. Die separat schaltbaren Funkhinweise verwenden weiterhin die MSFS-Verkehrsdaten.
 
 
@@ -159,7 +153,7 @@ Die Vorfeldgeometrie wird bei Bedarf aus OpenStreetMap geladen.
 
 
 Die 2D-Grundkarte lädt sichtbare OpenStreetMap-Straßenkacheln und
-zeichnet Flugroute und Vorfeld darüber. Die 3D-Ansicht projiziert diese
-Karte auf die Geländehöhen. Die Kacheln werden lokal im Programmordner
+zeichnet Flugroute und Vorfeld darüber. Beim Zoomen bleiben geladene
+Kacheln sichtbar, während die nächste Auflösung lädt. Die Kacheln werden lokal im Programmordner
 zwischengespeichert. Natural Earth bleibt als 2D-Grundlage verfügbar,
 wenn Online-Kacheln fehlen.

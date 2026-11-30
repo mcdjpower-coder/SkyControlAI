@@ -8,8 +8,7 @@ internal sealed class FlightBoard : UserControl
     private readonly Label details = DeskTheme.Label("Flugplan in der Flugplanung anlegen oder aus SimBrief importieren.", 10, false, DeskTheme.Muted);
     private readonly Label telemetry = DeskTheme.Label("Warte auf Simulatordaten", 11, true);
     private readonly TrackPlot plot;
-    private readonly TerrainMap terrain;
-    private Airport? terrainAirport;
+    private Airport? selectedMapAirport;
     private CancellationTokenSource? surfaceRequest;
     private AirportFeature[]? loadedSurface;
     private (string Code, double Lat, double Lon)? loadedSurfaceCenter;
@@ -22,7 +21,6 @@ internal sealed class FlightBoard : UserControl
     public FlightBoard(AirportDirectory? airports, Action showPlan, Action showRadio)
     {
         this.airports = airports;
-        terrain = new TerrainMap(airports) { Dock = DockStyle.Fill, Visible = false };
         plot = new TrackPlot(airports) { Dock = DockStyle.Fill, AccessibleName = "Interaktive Flugkarte" };
         plot.StandSelected += stand =>
         {
@@ -33,7 +31,7 @@ internal sealed class FlightBoard : UserControl
         plot.AirportSelected += async airport =>
         {
             selectedAirport = airport.Code;
-            terrainAirport = airport;
+            selectedMapAirport = airport;
             airportDetail.Text = $"{airport.Code} · {airport.Name} · METAR wird geladen";
             try
             {
@@ -68,16 +66,16 @@ internal sealed class FlightBoard : UserControl
         header.Resize += (_, _) => buttons.Location = new Point(header.Width - buttons.PreferredSize.Width, 0);
         grid.Controls.Add(header, 0, 0);
         var mapHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        mapHost.Controls.AddRange([terrain, plot]);
+        mapHost.Controls.Add(plot);
         grid.Controls.Add(mapHost, 0, 1);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         var zoomOut = new Button { Text = "−", Width = 34, AccessibleName = "Karte verkleinern" };
         var zoomIn = new Button { Text = "+", Width = 34, AccessibleName = "Karte vergrößern" };
         var fit = new Button { Text = "Einpassen", AutoSize = true };
         foreach (var button in new[] { zoomOut, zoomIn, fit }) DeskTheme.Button(button);
-        zoomOut.Click += (_, _) => { if (terrain.Visible) terrain.ZoomBy(0.7); else plot.Zoom(0.7); };
-        zoomIn.Click += (_, _) => { if (terrain.Visible) terrain.ZoomBy(1.4); else plot.Zoom(1.4); };
-        fit.Click += (_, _) => { if (terrain.Visible) terrain.ResetView(); else plot.Zoom(0); };
+        zoomOut.Click += (_, _) => plot.Zoom(0.7);
+        zoomIn.Click += (_, _) => plot.Zoom(1.4);
+        fit.Click += (_, _) => plot.Zoom(0);
         CheckBox Layer(string name, Action<bool> set)
         {
             var item = new CheckBox { Text = name, Checked = true, AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
@@ -86,18 +84,11 @@ internal sealed class FlightBoard : UserControl
         }
         var center = new Button { Text = "Flugzeug", AutoSize = true, AccessibleName = "Karte auf Flugzeug zentrieren" };
         DeskTheme.Button(center);
-        center.Click += (_, _) => { if (terrain.Visible) terrain.CenterAircraft(); else plot.CenterAircraft(); };
-        var switchMap = new Button { Text = "3D-Gelände", AutoSize = true };
+        center.Click += (_, _) => plot.CenterAircraft();
         var airportFeatures = new Button { Text = "Vorfeldkarte", AutoSize = true };
         DeskTheme.Button(airportFeatures);
         airportFeatures.Click += async (_, _) =>
         {
-            if (terrain.Visible)
-            {
-                await terrain.ShowAirportFeaturesAsync();
-                return;
-            }
-
             if (plot.SurfaceMode)
             {
                 surfaceRequest?.Cancel();
@@ -149,19 +140,7 @@ internal sealed class FlightBoard : UserControl
                 if (ReferenceEquals(surfaceRequest, request)) surfaceRequest = null;
             }
         };
-        DeskTheme.Button(switchMap);
-        switchMap.Click += async (_, _) =>
-        {
-            bool showTerrain = !terrain.Visible;
-            terrain.Visible = showTerrain;
-            plot.Visible = !showTerrain;
-            airportFeatures.Text = showTerrain ? "Flughafendetails" : plot.SurfaceMode ? "Streckenkarte" : "Vorfeldkarte";
-            switchMap.Text = showTerrain ? "2D-Flugkarte" : "3D-Gelände";
-            if (!showTerrain) return;
-            terrain.BringToFront();
-            if (FindMapAirport() is { } selected) await terrain.ShowAirportAsync(selected);
-        };
-        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, switchMap, airportFeatures,
+        footer.Controls.AddRange([zoomOut, zoomIn, fit, center, airportFeatures,
             Layer("Flughäfen / Pisten", value => plot.ShowAirports = value),
             Layer("Orte", value => plot.ShowCities = value)]);
         grid.Controls.Add(footer, 0, 2);
@@ -177,7 +156,7 @@ internal sealed class FlightBoard : UserControl
 
     private Airport? FindMapAirport()
     {
-        if (terrainAirport is not null) return terrainAirport;
+        if (selectedMapAirport is not null) return selectedMapAirport;
         if (latest is not { } position) return destination;
         return airports?.MapAirports.Where(airport => airport.Type is "large_airport" or "medium_airport")
             .MinBy(airport => AirportDirectory.DistanceNm(position.Latitude, position.Longitude, airport.Latitude, airport.Longitude))
@@ -201,7 +180,6 @@ internal sealed class FlightBoard : UserControl
     public void UpdateAircraft(AircraftPosition? aircraft)
     {
         latest = aircraft;
-        terrain.UpdateAircraft(aircraft);
         plot.SetAircraft(aircraft);
         if (aircraft is null)
         {

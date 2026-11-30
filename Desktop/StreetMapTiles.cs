@@ -24,26 +24,59 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
         while (zoom > 1 && (extent.Right - extent.Left + 1) * (extent.Bottom - extent.Top + 1) > 20)
             extent = Extent(--zoom, west, east, south, north);
 
-        int count = 1 << zoom;
-        bool drawn = false;
-        foreach (var tile in from y in Enumerable.Range(extent.Top, extent.Bottom - extent.Top + 1)
-                             from x in Enumerable.Range(extent.Left, extent.Right - extent.Left + 1)
-                             orderby Math.Abs(x - (extent.Left + extent.Right) / 2d) + Math.Abs(y - (extent.Top + extent.Bottom) / 2d)
-                             select (X: x, Y: y))
-        {
-            var key = (zoom, ((tile.X % count) + count) % count, tile.Y);
-            if (GetTile(key) is not { } image) continue;
+        bool drawn = false, complete = true;
+        var desired = VisibleTiles();
+        foreach (var tile in desired)
+            complete &= GetTile(Key(zoom, tile.X, tile.Y)) is not null;
 
-            PointF topLeft = project(Latitude(tile.Y, count), tile.X / (double)count * 360 - 180);
-            PointF bottomRight = project(Latitude(tile.Y + 1, count), (tile.X + 1d) / count * 360 - 180);
+        if (!complete)
+        {
+            // Keep any previously loaded map under the incoming zoom level.
+            // Reproject by geographic bounds so overlays remain attached to the same positions.
+            foreach (int previous in images.Keys.Select(key => key.Z).Distinct().Where(z => z != zoom).Order())
+            {
+                int count = 1 << previous;
+                var nearby = Extent(previous, west, east, south, north);
+                double center = (nearby.Left + nearby.Right) / 2d;
+                foreach (var (key, image) in images)
+                {
+                    if (key.Z != previous || key.Y < nearby.Top || key.Y > nearby.Bottom) continue;
+                    int x = key.X + (int)Math.Round((center - key.X) / count) * count;
+                    if (x < nearby.Left || x > nearby.Right) continue;
+                    drawn |= DrawImage(previous, x, key.Y, image);
+                }
+            }
+        }
+
+        foreach (var tile in desired)
+            if (images.TryGetValue(Key(zoom, tile.X, tile.Y), out var image))
+                drawn |= DrawImage(zoom, tile.X, tile.Y, image);
+        return drawn;
+
+        (int X, int Y)[] VisibleTiles() =>
+            (from y in Enumerable.Range(extent.Top, extent.Bottom - extent.Top + 1)
+             from x in Enumerable.Range(extent.Left, extent.Right - extent.Left + 1)
+             orderby Math.Abs(x - (extent.Left + extent.Right) / 2d) + Math.Abs(y - (extent.Top + extent.Bottom) / 2d)
+             select (x, y)).ToArray();
+
+        static (int Z, int X, int Y) Key(int level, int x, int y)
+        {
+            int n = 1 << level;
+            return (level, ((x % n) + n) % n, y);
+        }
+
+        bool DrawImage(int level, int x, int y, Bitmap image)
+        {
+            int n = 1 << level;
+            PointF topLeft = project(Latitude(y, n), x / (double)n * 360 - 180);
+            PointF bottomRight = project(Latitude(y + 1, n), (x + 1d) / n * 360 - 180);
             if (!viewport.IntersectsWith(Rectangle.FromLTRB((int)Math.Floor(topLeft.X), (int)Math.Floor(topLeft.Y),
-                (int)Math.Ceiling(bottomRight.X), (int)Math.Ceiling(bottomRight.Y)))) continue;
+                (int)Math.Ceiling(bottomRight.X), (int)Math.Ceiling(bottomRight.Y)))) return false;
             graphics.DrawImage(image,
                 [topLeft, new PointF(bottomRight.X + .3f, topLeft.Y), new PointF(topLeft.X, bottomRight.Y + .3f)],
                 new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, palette);
-            drawn = true;
+            return true;
         }
-        return drawn;
     }
 
     private Bitmap? GetTile((int Z, int X, int Y) key)
@@ -53,20 +86,6 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
         if (pending.Count < 12 && (!retry.TryGetValue(key, out var after) || DateTimeOffset.UtcNow >= after) && pending.Add(key))
             _ = LoadAsync(key);
         return null;
-    }
-
-    public bool DrawTerrainTile(Graphics graphics, int zoom, int tileX, int tileY, Func<int, int, PointF> project)
-    {
-        int n = 1 << zoom;
-        if (GetTile((zoom, ((tileX % n) + n) % n, tileY)) is not { } image) return false;
-        const int parts = 4, pixels = 256 / parts;
-        for (int y = 0; y < parts; y++)
-        for (int x = 0; x < parts; x++)
-        {
-            PointF[] shape = [project(x, y), project(x + 1, y), project(x, y + 1)];
-            graphics.DrawImage(image, shape, new RectangleF(x * pixels, y * pixels, pixels, pixels), GraphicsUnit.Pixel, palette);
-        }
-        return true;
     }
 
     private static (int Left, int Top, int Right, int Bottom) Extent(int zoom, double west, double east, double south, double north)
