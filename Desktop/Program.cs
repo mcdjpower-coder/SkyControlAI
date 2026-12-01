@@ -279,7 +279,9 @@ internal sealed class FlightDesk : Form
         var save = new Button { Text = "Flugplan übernehmen", AutoSize = true };
         save.Click += (_, _) =>
         {
-            try { ShowPlan(new FlightPlan(departure.Text, arrival.Text, callsign.Text, route.Text, departureRunway.Text, arrivalRunway.Text, MatchingFixes())); ShowPage(radio); }
+            try { ShowPlan(new FlightPlan(departure.Text, arrival.Text, callsign.Text, route.Text, departureRunway.Text, arrivalRunway.Text,
+                MatchesCurrentRoute() ? currentPlan!.Fixes : null,
+                MatchesCurrentRoute() ? currentPlan!.CruiseAltitudeFeet : null)); ShowPage(radio); }
             catch (FormatException error) { planStatus.Text = error.Message; }
         };
         departure.AccessibleName = "Abflug";
@@ -341,11 +343,11 @@ internal sealed class FlightDesk : Form
         finally { if (!IsDisposed) import.Enabled = true; }
     }
 
-    private IReadOnlyList<RouteFix>? MatchingFixes() =>
+    private bool MatchesCurrentRoute() =>
         currentPlan is { } existing &&
         existing.Departure.Equals(departure.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
         existing.Arrival.Equals(arrival.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
-        existing.Route.Equals(route.Text.Trim(), StringComparison.OrdinalIgnoreCase) ? existing.Fixes : null;
+        existing.Route.Equals(route.Text.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private void ShowPlan(FlightPlan plan)
     {

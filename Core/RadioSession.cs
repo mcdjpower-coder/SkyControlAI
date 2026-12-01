@@ -40,13 +40,17 @@ public sealed class RadioSession
     public RadioPhase Phase { get; private set; }
     public string Pilot => plan?.Callsign ?? "Pilot";
 
-    public void SetPlan(FlightPlan flightPlan, FlightRules flightRules)
+    public bool SetPlan(FlightPlan flightPlan, FlightRules flightRules)
     {
         if (plan is not null && plan.Departure == flightPlan.Departure && plan.Arrival == flightPlan.Arrival &&
-            plan.Callsign == flightPlan.Callsign && plan.Route == flightPlan.Route &&
+            plan.Callsign == flightPlan.Callsign && plan.Route.Equals(flightPlan.Route, StringComparison.OrdinalIgnoreCase) &&
             plan.CruiseAltitudeFeet == flightPlan.CruiseAltitudeFeet &&
             plan.DepartureRunway == flightPlan.DepartureRunway && plan.ArrivalRunway == flightPlan.ArrivalRunway &&
-            rules == flightRules) return;
+            rules == flightRules)
+        {
+            plan = flightPlan;
+            return false;
+        }
         plan = flightPlan;
         rules = flightRules;
         Phase = RadioPhase.Ready;
@@ -54,6 +58,7 @@ public sealed class RadioSession
         operations.Reset();
         operations.SetRules(flightRules);
         operations.Update(plan, latest);
+        return true;
     }
 
     public string? CopilotTransmission(CopilotAction action)

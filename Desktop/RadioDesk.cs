@@ -251,8 +251,7 @@ internal sealed class RadioDesk : UserControl
 
     public void SetPlan(FlightPlan plan, FlightRules rules)
     {
-        session.SetPlan(plan, rules);
-        automation.Reset();
+        if (session.SetPlan(plan, rules)) automation.Reset();
         hasPlan = true;
         flightRules = rules;
         RefreshCopilotOptions();

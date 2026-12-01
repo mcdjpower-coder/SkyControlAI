@@ -145,6 +145,10 @@ internal static class AtcInitiativeTests
         auto.Next(crewSession, Stand(), At(31));
         Check(auto.Next(crewSession, Stand(), At(36)) == CopilotAction.Pushback, "Copilot requests pushback once boarding is done");
         Send(crewSession, CopilotAction.Pushback);
+        Check(!crewSession.SetPlan(new FlightPlan("EDDB", "EDDF", "DLH300", "dct"), FlightRules.Ifr) &&
+            crewSession.DepartureCleared && !crewSession.OperationalActions.Contains(CopilotAction.Pushback) &&
+            auto.Next(crewSession, Stand(), At(38)) is null,
+            "Reapplying the same flight keeps clearance, completed pushback and automatic call history");
 
         var rolling = Pos(eddb.Latitude + 0.003, eddb.Longitude, eddb.ElevationFeet, true, 8);
         crewSession.UpdateAircraft(rolling);
