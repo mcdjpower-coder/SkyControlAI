@@ -343,7 +343,9 @@ internal sealed class FlightBoard : UserControl
         private readonly List<(double Lat, double Lon)> trail = [];
         private Airport? departure, arrival;
         private IReadOnlyList<RouteFix> fixes = [];
-        private double zoom = 1;
+        private const double MaxPixelsPerDegree = 300_000;
+        private double zoom = 1, baseScale;
+        private readonly System.Windows.Forms.Timer zoomSettled = new() { Interval = 180 };
         private PointF pan;
         private Point? dragFrom;
         private AircraftPosition? aircraft;
@@ -408,6 +410,7 @@ internal sealed class FlightBoard : UserControl
             SetStyle(ControlStyles.Selectable, true);
             BackColor = DeskTheme.Terminal;
             ResizeRedraw = true;
+            zoomSettled.Tick += (_, _) => { zoomSettled.Stop(); Invalidate(); };
         }
 
         public void CenterAircraft()
@@ -430,7 +433,11 @@ internal sealed class FlightBoard : UserControl
 
         private void ZoomAt(double factor, PointF anchor)
         {
-            double next = Math.Clamp(zoom * factor, 0.2, 100);
+            double maximum = baseScale > 0 ? Math.Max(1, MaxPixelsPerDegree / baseScale) : 1;
+            double next = Math.Clamp(zoom * factor, 0.2, maximum);
+            if (next == zoom) return;
+            zoomSettled.Stop();
+            zoomSettled.Start();
             float ratio = (float)(next / zoom);
             float centerX = Width / 2f, centerY = (Height + 28) / 2f;
             pan = new PointF(anchor.X - centerX + (centerX + pan.X - anchor.X) * ratio,
@@ -524,7 +531,11 @@ internal sealed class FlightBoard : UserControl
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) streetMap.Dispose();
+            if (disposing)
+            {
+                zoomSettled.Dispose();
+                streetMap.Dispose();
+            }
             base.Dispose(disposing);
         }
 
@@ -547,7 +558,7 @@ internal sealed class FlightBoard : UserControl
             using var signal = new SolidBrush(DeskTheme.Signal);
             using var small = new Font("Consolas", 9);
             var reference = surfaceCenter?.Lon ?? departure?.Longitude ?? aircraft?.Longitude ?? arrival?.Longitude ?? 0d;
-            var points = new List<(double Lat, double Lon)>(trail);
+            var points = new List<(double Lat, double Lon)>();
             if (departure is { } a) points.Add((a.Latitude, a.Longitude));
             if (arrival is { } b) points.Add((b.Latitude, b.Longitude));
             if (aircraft is { } p) points.Add((p.Latitude, p.Longitude));
@@ -569,8 +580,9 @@ internal sealed class FlightBoard : UserControl
                 longitudeScale = Math.Max(.1, Math.Cos(local.Lat * Math.PI / 180));
             }
             double minimumSpan = SurfaceMode ? .032 : 2.4;
-            double scale = Math.Min(Math.Max(Width - 145, 60) / Math.Max(minimumSpan, (maxLon - minLon) * longitudeScale),
-                (Height - 90) / Math.Max(minimumSpan, maxLat - minLat)) * zoom;
+            baseScale = Math.Min(Math.Max(Width - 145, 60) / Math.Max(minimumSpan, (maxLon - minLon) * longitudeScale),
+                (Height - 90) / Math.Max(minimumSpan, maxLat - minLat));
+            double scale = Math.Min(baseScale * zoom, MaxPixelsPerDegree);
             if (FollowAircraft && aircraft is { } followed)
                 pan = new PointF((float)(((minLon + maxLon) / 2 - Wrap(followed.Longitude)) * longitudeScale * scale),
                     (float)((followed.Latitude - (minLat + maxLat) / 2) * scale - 14));
@@ -584,7 +596,7 @@ internal sealed class FlightBoard : UserControl
             double originX = Width / 2d + pan.X, originY = (Height + 28) / 2d + pan.Y;
             bool streetMapVisible = streetMap.Draw(g, area, (lat, lon) => Project(lat, lon - reference),
                 centerLon - originX / pxPerLon, centerLon + (Width - originX) / pxPerLon,
-                centerLat - (Height - originY) / scale, centerLat + originY / scale, pxPerLon);
+                centerLat - (Height - originY) / scale, centerLat + originY / scale, pxPerLon, requestTiles: !zoomSettled.Enabled);
             if (SurfaceMode && ShowAirports) PaintSurface();
             PaintReferenceFeatures();
             if (SurfaceMode && taxiPath.Count > 1)

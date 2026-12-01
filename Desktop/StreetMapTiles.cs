@@ -16,7 +16,7 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
         "SkyControlAI/0.1 (+https://github.com/mcdjpower-coder/SkyControlAI)");
 
     public bool Draw(Graphics graphics, Rectangle viewport, Func<double, double, PointF> project,
-        double west, double east, double south, double north, double pixelsPerLonDegree)
+        double west, double east, double south, double north, double pixelsPerLonDegree, bool requestTiles = true)
     {
         if (disposed || north < -Limit || south > Limit || west >= east) return false;
         int zoom = Math.Clamp((int)Math.Round(Math.Log2(pixelsPerLonDegree * 360 / 256)), 1, 19);
@@ -25,12 +25,18 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
             extent = Extent(--zoom, west, east, south, north);
 
         bool drawn = false, complete = true;
+        using var uncovered = new Region(viewport);
+        bool composingFallback = false;
         var desired = VisibleTiles();
         foreach (var tile in desired)
-            complete &= GetTile(Key(zoom, tile.X, tile.Y)) is not null;
+        {
+            var key = Key(zoom, tile.X, tile.Y);
+            complete &= requestTiles ? GetTile(key) is not null : images.ContainsKey(key);
+        }
 
         if (!complete)
         {
+            composingFallback = true;
             // Keep any previously loaded map under the incoming zoom level.
             // Reproject by geographic bounds so overlays remain attached to the same positions.
             foreach (int previous in images.Keys.Select(key => key.Z).Distinct().Where(z => z != zoom).Order())
@@ -48,6 +54,8 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
             }
         }
 
+        composingFallback = false;
+        if (!complete && uncovered.IsEmpty(graphics)) return drawn;
         foreach (var tile in desired)
             if (images.TryGetValue(Key(zoom, tile.X, tile.Y), out var image))
                 drawn |= DrawImage(zoom, tile.X, tile.Y, image);
@@ -72,6 +80,8 @@ internal sealed class StreetMapTiles(Control owner) : IDisposable
             PointF bottomRight = project(Latitude(y + 1, n), (x + 1d) / n * 360 - 180);
             if (!viewport.IntersectsWith(Rectangle.FromLTRB((int)Math.Floor(topLeft.X), (int)Math.Floor(topLeft.Y),
                 (int)Math.Ceiling(bottomRight.X), (int)Math.Ceiling(bottomRight.Y)))) return false;
+            if (composingFallback)
+                uncovered.Exclude(RectangleF.FromLTRB(topLeft.X, topLeft.Y, bottomRight.X, bottomRight.Y));
             graphics.DrawImage(image,
                 [topLeft, new PointF(bottomRight.X + .3f, topLeft.Y), new PointF(topLeft.X, bottomRight.Y + .3f)],
                 new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, palette);
