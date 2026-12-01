@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Xml;
 using SkyControl;
@@ -25,6 +26,7 @@ internal sealed class FlightDesk : Form
     private readonly ChecklistDesk checklists;
     private readonly TourDesk tours;
     private readonly CrewDesk crewDesk;
+    private CompanionServer? companion;
     private readonly CopilotLights copilotLights = new();
     private readonly PreferencesStore preferences = new(GetSettingsPath());
     private readonly TextBox profileAlias = new() { Width = 255, AccessibleName = "Gespeicherter SimBrief-Name" };
@@ -123,6 +125,12 @@ internal sealed class FlightDesk : Form
         var trafficNotices = new CheckBox { Text = "MSFS-Verkehrshinweise", Checked = preferences.Current.TrafficAdvisories, AutoSize = true };
         settingsPage.Controls.Add(trafficNotices);
         settingsPage.Controls.Add(Caption("Wind und Piste, Pushback, Rollen, Rollhalt, Radarkontakt, Sinkflug, Anflug, Landefreigabe\nund Pistenverlassen, wenn Pilot und Copilot nicht selbst rufen.", 10));
+        var companionSwitch = new CheckBox { Text = "Zweiter Bildschirm (nur dieser PC)", Checked = preferences.Current.CompanionEnabled, AutoSize = true };
+        var companionLink = new TextBox { ReadOnly = true, Width = 560, AccessibleName = "Adresse des zweiten Bildschirms" };
+        settingsPage.Controls.Add(Caption("Zweiter Bildschirm", 14));
+        settingsPage.Controls.Add(companionSwitch);
+        settingsPage.Controls.Add(companionLink);
+        settingsPage.Controls.Add(Caption("Schreibgeschützte Statusseite mit Funkverkehr für einen zweiten Monitor an diesem PC. Der Link enthält ein Zugriffs-Token.", 10));
         settingsPage.Controls.Add(Caption("Weitere Einstellungen", 14));
         foreach (var (label, target) in new[] { ("Audio und PTT", (Control)audioPage), ("Stimmen", (Control)voicePage),
             ("SimBrief", (Control)profilePage), ("Funkgeräte und Cockpit", (Control)radioPanel) })
@@ -137,16 +145,41 @@ internal sealed class FlightDesk : Form
         {
             bool saved = preferences.Update(current => current with {
                 CrewEnabled = crewSwitch.Checked, CrewEnglish = crewLanguage.SelectedIndex == 1, AutoCopilot = autoCopilot.Checked, AtcInitiative = atcInitiative.Checked,
-                TrafficAdvisories = trafficNotices.Checked
+                TrafficAdvisories = trafficNotices.Checked, CompanionEnabled = companionSwitch.Checked
             });
             settingsError.Text = preferences.Error ?? "";
             if (saved) crewDesk.ApplySettings(preferences.Current);
+            ApplyCompanion();
+        }
+        void ApplyCompanion()
+        {
+            if (!companionSwitch.Checked)
+            {
+                StopCompanion();
+                companionLink.Text = "";
+                return;
+            }
+            if (companion is not null) return;
+            StopCompanion();
+            try
+            {
+                companion = new CompanionServer();
+                companion.Start();
+                companionLink.Text = $"http://127.0.0.1:{companion.Port}/?t={companion.Token}";
+            }
+            catch (SocketException error)
+            {
+                StopCompanion();
+                companionLink.Text = "Zweiter Bildschirm nicht verfügbar: " + error.Message;
+            }
         }
         crewSwitch.CheckedChanged += (_, _) => SaveSettings();
         crewLanguage.SelectedIndexChanged += (_, _) => SaveSettings();
         autoCopilot.CheckedChanged += (_, _) => SaveSettings();
         atcInitiative.CheckedChanged += (_, _) => SaveSettings();
         trafficNotices.CheckedChanged += (_, _) => SaveSettings();
+        companionSwitch.CheckedChanged += (_, _) => SaveSettings();
+        ApplyCompanion();
         airportDesk = new AirportDesk(airports, lifetime.Token) { Dock = DockStyle.Fill };
         logbook = new LogbookDesk(Path.Combine(Path.GetDirectoryName(GetSettingsPath())!, "flights.jsonl")) { Dock = DockStyle.Fill };
         checklists = new ChecklistDesk(radio.SpeakCrewAsync, lifetime.Token, preferences) { Dock = DockStyle.Fill };
@@ -392,6 +425,23 @@ internal sealed class FlightDesk : Form
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
 
+    private void StopCompanion()
+    {
+        companion?.Dispose();
+        companion = null;
+    }
+
+    private void PublishCompanion()
+    {
+        if (companion is null) return;
+        var motion = simulator.Position?.Motion;
+        companion.Publish(new CompanionSnapshot(
+            currentPlan?.Callsign ?? "", currentPlan?.Departure ?? "", currentPlan?.Arrival ?? "",
+            CompanionSnapshot.StageName(radio.FlightState.Stage),
+            simulator.Position?.AltitudeFeet, motion?.GroundSpeedKt, motion?.HeadingTrue, motion?.VerticalSpeedFpm,
+            crewDesk.BoardingSummary, radio.RecentMessages));
+    }
+
     private void RefreshSimulator()
     {
         simulator.Poll();
@@ -406,6 +456,7 @@ internal sealed class FlightDesk : Form
         checklists.UpdateAircraft(simulator.Position, radio.FlightState.Stage, radio.TakeoffCleared);
         tours.UpdateAircraft(simulator.Position);
         crewDesk.UpdateAircraft(simulator.Position, radio.FlightState);
+        PublishCompanion();
         status.Text = simulator.Status;
         position.Text = simulator.Position is { } p
             ? $"{p.AltitudeFeet:F0} ft · {p.Motion?.GroundSpeedKt:F0} kt · HDG {p.Motion?.HeadingTrue:000}°"
@@ -449,6 +500,7 @@ internal sealed class FlightDesk : Form
         lifetime.Cancel();
         lifetime.Dispose();
         simulator.Dispose();
+        StopCompanion();
         base.OnFormClosed(e);
     }
 

@@ -17,6 +17,7 @@ internal sealed class ChecklistDesk : UserControl
     private readonly NumericUpDown v1 = new() { Maximum = 250, Width = 66, AccessibleName = "V1 in Knoten" };
     private readonly NumericUpDown rotate = new() { Maximum = 250, Width = 66, AccessibleName = "VR in Knoten" };
     private readonly PilotCallouts callouts = new();
+    private readonly ApproachMonitor approach = new();
     private readonly Func<string, bool, bool, CancellationToken, Task> speak;
     private readonly CancellationToken lifetime;
     private int index = -1;
@@ -52,7 +53,8 @@ internal sealed class ChecklistDesk : UserControl
 
     public void UpdateAircraft(AircraftPosition? aircraft, FlightStage stage, bool takeoffCleared)
     {
-        foreach (var text in callouts.Observe(aircraft, stage, takeoffCleared ? (int)v1.Value : 0, takeoffCleared ? (int)rotate.Value : 0))
+        foreach (var text in callouts.Observe(aircraft, stage, takeoffCleared ? (int)v1.Value : 0, takeoffCleared ? (int)rotate.Value : 0)
+            .Concat(approach.Observe(aircraft, stage)))
         {
             if (!calloutAudio.Checked) continue;
             lastCall.Text = text;

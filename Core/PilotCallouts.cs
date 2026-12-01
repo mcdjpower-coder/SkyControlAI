@@ -2,13 +2,13 @@ namespace SkyControl;
 
 public sealed class PilotCallouts
 {
-    private bool takeoffRoll, positiveRate, sinkWarning, v1Called, rotateCalled;
+    private bool takeoffRoll, positiveRate, v1Called, rotateCalled;
 
     public IEnumerable<string> Observe(AircraftPosition? aircraft, FlightStage stage, int v1, int rotate)
     {
         if (aircraft?.Motion is not { } motion)
         {
-            takeoffRoll = positiveRate = sinkWarning = v1Called = rotateCalled = false;
+            takeoffRoll = positiveRate = v1Called = rotateCalled = false;
             yield break;
         }
 
@@ -16,7 +16,7 @@ public sealed class PilotCallouts
         {
             if (motion.GroundSpeedKt < 10 || stage == FlightStage.Arrived)
             {
-                takeoffRoll = positiveRate = sinkWarning = v1Called = rotateCalled = false;
+                takeoffRoll = positiveRate = v1Called = rotateCalled = false;
                 yield break;
             }
             if (stage != FlightStage.GroundRoll || motion.GroundSpeedKt < 45) yield break;
@@ -40,9 +40,5 @@ public sealed class PilotCallouts
             positiveRate = true;
             yield return "Positive rate";
         }
-        bool highSink = stage == FlightStage.Arrival && motion.HeightAboveGroundFeet is >= 100 and <= 1000 &&
-            motion.VerticalSpeedFpm <= -1200;
-        if (highSink && !sinkWarning) yield return "High sink rate. Check approach.";
-        sinkWarning = highSink;
     }
 }

@@ -166,7 +166,7 @@ internal sealed class LogbookDesk : UserControl
                 entries.Items.Add(new ListViewItem([
                     flight.Ended.ToLocalTime().ToString("dd.MM.yyyy"), flight.Callsign, $"{flight.Departure} → {flight.Arrival}",
                     $"{(int)flight.AirTime.TotalHours}:{flight.AirTime.Minutes:00}", $"{flight.DistanceNm:F0} NM",
-                    flight.LandingRateFpm is { } rate ? $"{rate} ft/min" : "—",
+                    flight.LandingRateFpm is { } rate ? $"{rate} ft/min · {LandingGrade.Describe(rate)}" : "—",
                     flight.Landed ? "Gelandet" : "Beendet"
                 ]));
             status.Text = all.Count == 0 ? "Aufzeichnung beginnt mit Live-Telemetrie in der Luft." : $"{all.Count} gespeicherte Flüge";

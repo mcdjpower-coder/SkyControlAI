@@ -499,8 +499,15 @@ internal sealed class RadioDesk : UserControl
         };
         if (phase.Text != message) phase.Text = message;
     }
+    private readonly List<CompanionMessage> history = [];
+
+    /// <summary>Die letzten Funkmeldungen für den zweiten Bildschirm.</summary>
+    public IReadOnlyList<CompanionMessage> RecentMessages => history.Skip(Math.Max(0, history.Count - 30)).ToList();
+
     private void Append(string sender, string message, Color color)
     {
+        history.Add(new CompanionMessage(DateTime.Now.ToString("HH:mm:ss"), sender, message));
+        if (history.Count > 60) history.RemoveRange(0, history.Count - 60);
         log.SelectionStart = log.TextLength;
         log.SelectionColor = color;
         log.AppendText($"{DateTime.Now:HH:mm:ss}   {sender}\r\n");

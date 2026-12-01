@@ -173,3 +173,16 @@ ist keine Roll- oder Pistenfreigabe. Bei einer Datenlücke erscheint eine
 Meldung anstelle einer geratenen Verbindung. **VATSIM-Piloten** zeigt
 Rufzeichen und Höhen aus dem öffentlichen VATSIM-Feed in einer eigenen,
 standardmäßig ausgeschalteten Ebene.
+
+## Zweiter Bildschirm, Anflug-Überwachung und Landenote
+
+**Zweiter Bildschirm** (Einstellungen, Standard: aus). Ein kleiner, schreibgeschützter Webserver zeigt auf einem zweiten Monitor am selben PC
+Rufzeichen, Strecke, Flugphase, Höhe, Geschwindigkeit, Kurs, Steigrate, Boarding-Status und den Funkverkehr. Die Einstellungen zeigen den Link mit
+einem zufälligen Zugriffs-Token; ohne Token antwortet der Server mit 403. Standardmäßig ist er nur auf diesem PC erreichbar (127.0.0.1).
+Der Server erlaubt nur GET, nimmt keine Eingaben an und zeigt Funktext ausschließlich als Text an. Die Logik liegt in `Core/CompanionServer.cs`.
+
+**Anflug-Überwachung.** Der Copilot meldet auffällige gemessene Sinkraten ab 1000 ft/min beim Durchfliegen von 1000 oder 450 ft über Grund. Fehlende Messwerte lösen keine Ansage aus.
+
+**Landenote.** Das Logbuch bewertet die Landerate: bis 120 ft/min butterweich, bis 240 sanft, bis 360 fest, bis 600 hart, darüber sehr hart (`Core/LandingGrade.cs`).
+
+Noch nicht enthalten: Funk auf Deutsch, Sprachqualität per Gehörtest, Multiplayer mit Sprache zwischen Spielern und freie Gespräche über ein Sprachmodell.

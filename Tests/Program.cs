@@ -152,6 +152,7 @@ Check(copilot.CopilotTransmission(CopilotAction.IfrClearance) is null &&
     "Copilot uses the VFR departure flow");
 
 CrewTests.Run();
+ExtrasTests.Run();
 var directory = new AirportDirectory(Path.Combine(Directory.GetCurrentDirectory(), "Data"));
 var berlin = directory.Find("EDDB")!;
 var frankfurt = directory.Find("EDDF")!;
@@ -238,10 +239,6 @@ var climbingCallout = rollingCallout with { Motion = rollingCallout.Motion! with
     OnGround = false, HeightAboveGroundFeet = 50, VerticalSpeedFpm = 450 } };
 Check(pilotCallouts.Observe(climbingCallout, FlightStage.EnRoute, 125, 135).SequenceEqual(["Positive rate"]),
     "Positive rate follows an observed takeoff roll");
-var approachCallout = climbingCallout with { Motion = climbingCallout.Motion! with {
-    HeightAboveGroundFeet = 550, VerticalSpeedFpm = -1500 } };
-Check(pilotCallouts.Observe(approachCallout, FlightStage.Arrival, 0, 0).Single().Contains("sink rate") &&
-    !pilotCallouts.Observe(approachCallout, FlightStage.Arrival, 0, 0).Any(), "High sink rate warning is latched on final");
 var completed = recorder.Observe(Sample(52.302, 13.5, true, 20), started.AddSeconds(12));
 Check(completed is { Landed: true, Callsign: "DLH300", DistanceNm: > 0 } &&
     completed.AirTime == TimeSpan.FromSeconds(2) && completed.LandingRateFpm == -234, "Logbook closes with observed flight metrics after landing");
