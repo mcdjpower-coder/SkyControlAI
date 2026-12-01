@@ -43,12 +43,15 @@ public sealed class RadioSession
     public bool SetPlan(FlightPlan flightPlan, FlightRules flightRules)
     {
         if (plan is not null && plan.Departure == flightPlan.Departure && plan.Arrival == flightPlan.Arrival &&
-            plan.Callsign == flightPlan.Callsign && plan.Route.Equals(flightPlan.Route, StringComparison.OrdinalIgnoreCase) &&
-            plan.CruiseAltitudeFeet == flightPlan.CruiseAltitudeFeet &&
-            plan.DepartureRunway == flightPlan.DepartureRunway && plan.ArrivalRunway == flightPlan.ArrivalRunway &&
-            rules == flightRules)
+            plan.Callsign == flightPlan.Callsign && rules == flightRules)
         {
+            // An amendment on the same flight may require a new route readback,
+            // but weather, pushback and the radio session do not restart.
+            bool routeChanged = !string.Equals(NormalizeRoute(plan.Route), NormalizeRoute(flightPlan.Route),
+                StringComparison.OrdinalIgnoreCase);
+            if (rules == FlightRules.Ifr && !Airborne && routeChanged) Phase = RadioPhase.Ready;
             plan = flightPlan;
+            operations.Update(plan, latest);
             return false;
         }
         plan = flightPlan;
@@ -60,6 +63,8 @@ public sealed class RadioSession
         operations.Update(plan, latest);
         return true;
     }
+
+    private static string NormalizeRoute(string route) => Regex.Replace(route, @"\s+", " ");
 
     public string? CopilotTransmission(CopilotAction action)
     {

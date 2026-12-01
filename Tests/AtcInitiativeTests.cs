@@ -39,7 +39,8 @@ internal static class AtcInitiativeTests
         var info = session.TakeInitiative(At(3));
         Check(info is { Controller: "EDDB Delivery" } && info.Message.Contains("wind 250 at 10 knots") &&
             info.Message.Contains("in use") && info.Message.Contains("Request IFR clearance"), "ATC volunteers wind and runway at the stand");
-        Check(session.TakeInitiative(At(30)) is null, "Information is given only once");
+        Check(!session.SetPlan(new FlightPlan("EDDB", "EDDF", "DLH300", "DCT", cruiseAltitudeFeet: 23000), FlightRules.Ifr) &&
+            session.TakeInitiative(At(30)) is null, "Refreshing the same flight does not repeat the Delivery broadcast");
 
         session.Receive("request IFR clearance");
         session.Receive("cleared to EDDF as filed, DLH300");
@@ -135,6 +136,9 @@ internal static class AtcInitiativeTests
         Check(auto.Next(crewSession, Stand(), At(0)) is null, "Copilot reacts after a short delay");
         Check(auto.Next(crewSession, Stand(), At(5)) == CopilotAction.DepartureWeather, "Copilot asks for the departure weather first");
         Check(auto.Next(crewSession, Stand(), At(6)) is null, "Copilot keeps a gap between two calls");
+        var amended = new FlightPlan("EDDB", "EDDF", "DLH300", "DCT", "24L", "25L", cruiseAltitudeFeet: 24000);
+        Check(!crewSession.SetPlan(amended, FlightRules.Ifr) &&
+            auto.Next(crewSession, Stand(), At(7)) is null, "Late runway and altitude data do not restart the automatic weather call");
         auto.Next(crewSession, Stand(), At(12));
         Check(auto.Next(crewSession, Stand(), At(13)) == CopilotAction.IfrClearance, "Copilot requests the IFR clearance");
         Send(crewSession, CopilotAction.IfrClearance);
@@ -145,7 +149,7 @@ internal static class AtcInitiativeTests
         auto.Next(crewSession, Stand(), At(31));
         Check(auto.Next(crewSession, Stand(), At(36)) == CopilotAction.Pushback, "Copilot requests pushback once boarding is done");
         Send(crewSession, CopilotAction.Pushback);
-        Check(!crewSession.SetPlan(new FlightPlan("EDDB", "EDDF", "DLH300", "dct"), FlightRules.Ifr) &&
+        Check(!crewSession.SetPlan(new FlightPlan("EDDB", "EDDF", "DLH300", "dct", "24L"), FlightRules.Ifr) &&
             crewSession.DepartureCleared && !crewSession.OperationalActions.Contains(CopilotAction.Pushback) &&
             auto.Next(crewSession, Stand(), At(38)) is null,
             "Reapplying the same flight keeps clearance, completed pushback and automatic call history");
