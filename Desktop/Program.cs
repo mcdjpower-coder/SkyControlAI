@@ -33,7 +33,8 @@ internal sealed class FlightDesk : Form
     private readonly Label profileStatus = new() { AutoSize = true };
     private readonly ComboBox rules = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
+    private long nextOperationsRefresh;
     private readonly Label status = new() { AutoSize = true };
     private readonly Label position = new() { AutoSize = true };
     private readonly Label audio = new() { AutoSize = true };
@@ -445,13 +446,16 @@ internal sealed class FlightDesk : Form
     private void RefreshSimulator()
     {
         simulator.Poll();
+        overview.UpdateAircraft(simulator.Position);
+        long now = Environment.TickCount64;
+        if (now < nextOperationsRefresh) return;
+        nextOperationsRefresh = now + 500;
         radio.UpdateAircraft(simulator.Position);
         if (preferences.Current.TrafficAdvisories) radio.UpdateTraffic(simulator.Position, simulator.NearbyTraffic);
         ApplyCopilotLights();
         radioPanel.UpdateState(simulator.Radios);
         drawer.UpdateRadios(simulator.Radios);
         radio.UpdateRadios(simulator.Radios);
-        overview.UpdateAircraft(simulator.Position);
         logbook.UpdateAircraft(simulator.Position);
         checklists.UpdateAircraft(simulator.Position, radio.FlightState.Stage, radio.TakeoffCleared);
         tours.UpdateAircraft(simulator.Position);

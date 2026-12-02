@@ -320,7 +320,7 @@ internal sealed class FlightBoard : UserControl
         route.Text = $"{plan.Departure}  →  {plan.Arrival}";
         details.Text = $"{plan.Callsign}  ·  {rules.ToString().ToUpperInvariant()}  ·  Start {plan.DepartureRunway ?? "offen"}  /  Landung {plan.ArrivalRunway ?? "offen"}";
         destination = airports?.Find(plan.Arrival);
-        plot.SetPlan(airports?.Find(plan.Departure), destination, plan.Fixes);
+        plot.SetPlan(airports?.Find(plan.Departure), destination, plan.Fixes, plan.ArrivalRunway);
     }
 
     public void UpdateAircraft(AircraftPosition? aircraft)
@@ -342,6 +342,8 @@ internal sealed class FlightBoard : UserControl
     {
         private readonly List<(double Lat, double Lon)> trail = [];
         private Airport? departure, arrival;
+        private string? plannedArrivalRunway;
+        private RunwayEnd? arrivalThreshold, oppositeThreshold;
         private IReadOnlyList<RouteFix> fixes = [];
         private const double MaxPixelsPerDegree = 300_000;
         private double zoom = 1, baseScale;
@@ -507,13 +509,25 @@ internal sealed class FlightBoard : UserControl
             Cursor = Cursors.Default;
         }
 
-        public void SetPlan(Airport? from, Airport? to, IReadOnlyList<RouteFix> navlog)
+        public void SetPlan(Airport? from, Airport? to, IReadOnlyList<RouteFix> navlog, string? runway)
         {
             if (departure != from || arrival != to) trail.Clear();
             departure = from;
             arrival = to;
+            plannedArrivalRunway = runway;
+            arrivalThreshold = to is not null && runway is not null ? airports?.ResolveMappedRunway(to.Code, runway) : null;
+            oppositeThreshold = to is not null && arrivalThreshold is { } end
+                ? airports?.Runways(to.Code).FirstOrDefault(candidate => candidate.Designator == Reciprocal(end.Designator))
+                : null;
             fixes = navlog;
             Invalidate();
+        }
+
+        private static string Reciprocal(string designator)
+        {
+            int reverse = (int.Parse(designator[..2]) + 17) % 36 + 1;
+            return reverse.ToString("00") + (designator.EndsWith('L') ? "R" :
+                designator.EndsWith('R') ? "L" : designator.EndsWith('C') ? "C" : "");
         }
 
         public void SetAircraft(AircraftPosition? current)
@@ -676,9 +690,7 @@ internal sealed class FlightBoard : UserControl
                         var ends = airports.Runways(airport.Code);
                         foreach (var end in ends)
                         {
-                            int reverse = (int.Parse(end.Designator[..2]) + 17) % 36 + 1;
-                            string opposite = reverse.ToString("00") + (end.Designator.EndsWith('L') ? "R" :
-                                end.Designator.EndsWith('R') ? "L" : end.Designator.EndsWith('C') ? "C" : "");
+                            string opposite = Reciprocal(end.Designator);
                             if (string.CompareOrdinal(end.Designator, opposite) >= 0) continue;
                             var otherEnd = ends.FirstOrDefault(candidate => candidate.Designator == opposite);
                             if (otherEnd is null) continue;
@@ -718,12 +730,37 @@ internal sealed class FlightBoard : UserControl
 
             var path = new List<PointF>();
             if (departure is { } origin) path.Add(Point(origin.Latitude, origin.Longitude));
-            path.AddRange(fixes.Select(fix => Point(fix.Latitude, fix.Longitude)));
-            if (arrival is { } destination) path.Add(Point(destination.Latitude, destination.Longitude));
+            path.AddRange(fixes.Where(fix => fix.Ident != departure?.Code && fix.Ident != arrival?.Code)
+                .Select(fix => Point(fix.Latitude, fix.Longitude)));
+            if (fixes.Count == 0 && arrival is { } destination)
+                path.Add(Point(destination.Latitude, destination.Longitude));
             if (!SurfaceMode && path.Count > 1)
             {
                 using var planned = new Pen(DeskTheme.Signal, 2) { DashStyle = fixes.Count == 0 ? DashStyle.Dash : DashStyle.Solid };
                 g.DrawLines(planned, path.ToArray());
+            }
+            if (!SurfaceMode && ShowAirports && plannedArrivalRunway is not null)
+            {
+                if (arrivalThreshold is { } threshold && oppositeThreshold is { } opposite)
+                {
+                    var touchdown = Point(threshold.Latitude, threshold.Longitude);
+                    var farEnd = Point(opposite.Latitude, opposite.Longitude);
+                    double runwayNm = AirportDirectory.DistanceNm(threshold.Latitude, threshold.Longitude,
+                        opposite.Latitude, opposite.Longitude);
+                    if (runwayNm > 0.05)
+                    {
+                        float extension = (float)(5 / runwayNm);
+                        var final = new PointF(touchdown.X + (touchdown.X - farEnd.X) * extension,
+                            touchdown.Y + (touchdown.Y - farEnd.Y) * extension);
+                        using var finalPen = new Pen(Color.FromArgb(255, 205, 103), 2) { DashStyle = DashStyle.Dash };
+                        g.DrawLine(finalPen, final, touchdown);
+                        if (area.Contains((int)touchdown.X, (int)touchdown.Y) && runwayNm * scale / 60 >= 8)
+                            g.DrawEllipse(finalPen, touchdown.X - 4, touchdown.Y - 4, 8, 8);
+                    }
+                    g.DrawString($"Piste {threshold.Designator} · verlängerte Mittellinie", small, muted, 30, 77);
+                }
+                else
+                    g.DrawString($"Piste {plannedArrivalRunway} · keine eindeutige Bahngeometrie", small, muted, 30, 77);
             }
             PointF? previousLabel = null;
             foreach (var fix in SurfaceMode ? Array.Empty<RouteFix>() : fixes)
@@ -740,7 +777,10 @@ internal sealed class FlightBoard : UserControl
             {
                 using var trailGlow = new Pen(Color.FromArgb(60, DeskTheme.Accent), 8f) { LineJoin = LineJoin.Round };
                 using var stroke = new Pen(DeskTheme.Accent, 2.2f) { LineJoin = LineJoin.Round };
-                var trailPoints = trail.Select(p => Point(p.Lat, p.Lon)).ToArray();
+                var displayedTrail = trail.Select(p => Point(p.Lat, p.Lon));
+                if (aircraft is { } current && (current.Latitude, current.Longitude) != trail[^1])
+                    displayedTrail = displayedTrail.Append(Point(current.Latitude, current.Longitude));
+                var trailPoints = displayedTrail.ToArray();
                 g.DrawLines(trailGlow, trailPoints);
                 g.DrawLines(stroke, trailPoints);
             }

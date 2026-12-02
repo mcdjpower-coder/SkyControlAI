@@ -206,6 +206,10 @@ var withRouteTokens = Parse(xml.Replace("<icao_code>EDDF", "<icao_code>LEPA")
 Check(withRouteTokens.DepartureRunway == "24L" && withRouteTokens.ArrivalRunway == "06L", "Runways parsed from briefing route");
 var usingIfps = Parse(xml.Replace("<route>DCT</route>", "<route>DCT</route><route_ifps>EDDB/24L DCT EDDF/25C</route_ifps>"));
 Check(usingIfps.DepartureRunway == "24L" && usingIfps.ArrivalRunway == "25C", "IFPS runway fallback");
+Check(directory.ResolveMappedRunway("UEEE", "23")?.Designator == "23L", "Yakutsk arrival maps to the only open runway 23 threshold");
+Check(directory.ResolveMappedRunway("EDDF", "25") is null &&
+    directory.ResolveMappedRunway("UEEE", "23R") is null &&
+    directory.ResolveMappedRunway("EDDF", "25L")?.Designator == "25L", "Map runway resolution preserves explicit sides and rejects ambiguous runway numbers");
 var priority = new RadioSession(directory);
 priority.SetPlan(withRouteTokens, FlightRules.Ifr);
 priority.UpdateAircraft(Sample(berlin.Latitude, berlin.Longitude, true, 0, wind: 70));
@@ -325,6 +329,15 @@ airborne.UpdateAircraft(Sample(palma.Latitude + 0.05, palma.Longitude, false, 18
 Check(airborne.NextAirborneCall == CopilotAction.Approach &&
     airborne.TakeAirborneNotice()?.Controller == "LEPA Approach" && !airborne.OperationalActions.Contains(CopilotAction.Landing),
     "Arrival uses the destination controller and requires the landing envelope");
+
+var yakutsk = directory.Find("UEEE")!;
+var yakutskApproach = new RadioSession(directory);
+yakutskApproach.SetPlan(new FlightPlan("UHMM", "UEEE", "DLH300", "DCT", arrivalRunway: "23"), FlightRules.Ifr);
+yakutskApproach.UpdateAircraft(Sample(yakutsk.Latitude + 58 / 60.0, yakutsk.Longitude, false, 290, altitude: 13500));
+var yakutskContact = yakutskApproach.Receive("request approach");
+Check(yakutskContact.Controller == "UEEE Approach" && yakutskContact.Message.Contains("Expect runway 23L") &&
+    yakutskContact.Message.Contains("report established") && !yakutskApproach.OperationalActions.Contains(CopilotAction.Landing),
+    "Yakutsk initial approach gives the planned runway and keeps landing clearance gated at 58 NM");
 
 var plannedCruise = Parse(xml.Replace("<route>DCT</route>", "<route>DCT</route><initial_altitude>34000</initial_altitude>"));
 Check(plannedCruise.CruiseAltitudeFeet == 34000, "SimBrief import retains planned cruise altitude");

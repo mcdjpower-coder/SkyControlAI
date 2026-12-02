@@ -56,6 +56,17 @@ public sealed class AirportDirectory
     public IReadOnlyList<RunwayEnd> Runways(string code) =>
         runways.TryGetValue(code, out var ends) ? ends : [];
 
+    public RunwayEnd? ResolveMappedRunway(string airport, string designator)
+    {
+        var ends = Runways(airport);
+        var exact = ends.FirstOrDefault(end => end.Designator == designator);
+        if (exact is not null || designator.Length != 2) return exact;
+
+        // A runway number without a side can only be drawn when the data has one matching end.
+        var matches = ends.Where(end => end.Designator.StartsWith(designator, StringComparison.Ordinal)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
     public RunwayEnd? Recommend(string code, double windFrom, double windKt) => Runways(code)
         .OrderByDescending(end => windKt < 3 ? 0 : Math.Round(windKt * Math.Cos((windFrom - end.Heading) * Math.PI / 180), 1))
         .ThenByDescending(end => end.LengthFeet)

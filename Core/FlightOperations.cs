@@ -38,6 +38,8 @@ internal sealed class FlightOperations
     }
 
     private static int RoundUpAltitude(double feet) => (int)Math.Ceiling(feet / 1000) * 1000;
+    private const double ApproachContactRadiusNm = 65;
+    private const double ApproachContactCeilingFeet = 18_000;
     private int DescentTarget => RoundUpAltitude(destinationElevation + 4000);
     private FlightRules flightRules;
     public void SetRules(FlightRules rules) => flightRules = rules;
@@ -94,29 +96,29 @@ internal sealed class FlightOperations
         if (!motion.OnGround || motion.GroundSpeedKt > 18) holdingShort = false;
         var stage = motion.OnGround
             ? arrivalObserved ? FlightStage.Arrived : motion.GroundSpeedKt > 2 ? FlightStage.GroundRoll : FlightStage.Parked
-            : arrivalDistance is <= 30 && sample.AltitudeFeet - destinationElevation <= 12000 && (arrivalDistance < departureDistance || airborneNearDestination || !departureObserved)
+            : arrivalDistance is <= ApproachContactRadiusNm && sample.AltitudeFeet - destinationElevation <= ApproachContactCeilingFeet && (arrivalDistance < departureDistance || airborneNearDestination || !departureObserved)
                 ? FlightStage.Arrival : FlightStage.EnRoute;
         string? airport = stage switch
         {
             FlightStage.Parked or FlightStage.GroundRoll when departureDistance is <= 5 => plan.Departure,
-            FlightStage.Arrival when arrivalDistance is <= 12 => plan.Arrival,
+            FlightStage.Arrival => plan.Arrival,
             FlightStage.Arrived => plan.Arrival,
             _ => null
         };
         bool atDestination = stage is FlightStage.Arrival or FlightStage.Arrived;
         string? planned = airport is null ? null : atDestination ? plan.ArrivalRunway : plan.DepartureRunway;
         RunwayEnd? assigned = atDestination ? arrivalRunway : departureRunway;
-        RunwayEnd? suggested = airport is null ? null : FindRunway(airport, planned, assigned, motion);
+        RunwayEnd? suggested = airport is null ? null : FindRunway(airport, planned, assigned, motion, !atDestination || arrivalDistance is <= 12);
         Situation = new(stage, departureDistance, arrivalDistance, airport, suggested, planned);
         if (!NearRunway()) holdingShort = false;
         return Situation;
     }
 
-    private RunwayEnd? FindRunway(string airport, string? planned, RunwayEnd? assigned, AircraftMotion motion)
+    private RunwayEnd? FindRunway(string airport, string? planned, RunwayEnd? assigned, AircraftMotion motion, bool allowWindRecommendation)
     {
         if (planned is not null)
-            return airports?.Runways(airport).FirstOrDefault(end => end.Designator == planned);
-        return assigned ?? airports?.Recommend(airport, motion.WindFrom, motion.WindKt);
+            return airports?.ResolveMappedRunway(airport, planned);
+        return assigned ?? (allowWindRecommendation ? airports?.Recommend(airport, motion.WindFrom, motion.WindKt) : null);
     }
 
     public IEnumerable<CopilotAction> Available(bool departureAuthorized)
@@ -202,9 +204,9 @@ internal sealed class FlightOperations
                 return Reply($"radar contact, altitude {Math.Round(position!.AltitudeFeet / 100) * 100:0} feet. {ContactInstruction(plan, station, departure: true)}");
             case CopilotAction.Approach:
                 arrivalRunway ??= Situation.SuggestedRunway;
-                approach = true;
-                return Reply(string.IsNullOrEmpty(runway) ? "approach contact. Report closer to the airport for runway information."
-                    : $"expect runway {runway}. Continue your published approach and report final with runway in sight.");
+                approach = sentApproachNotice = true;
+                if (arrivalRunway is not null) initiated.Add("approach-runway");
+                return Reply(ApproachContact(plan));
             case CopilotAction.Landing:
                 landing = true;
                 return Reply($"runway {runway}, cleared to land.");
@@ -219,6 +221,14 @@ internal sealed class FlightOperations
             default:
                 return Reply("stand by.");
         }
+    }
+
+    private string ApproachContact(FlightPlan plan)
+    {
+        string runway = arrivalRunway?.Designator ?? plan.ArrivalRunway ?? "";
+        if (runway.Length == 0)
+            return "radar contact. Continue inbound. Runway information will follow.";
+        return $"radar contact. Expect runway {runway}. Continue on the planned arrival and report established on final.";
     }
 
     public string CurrentStation(FlightPlan plan) => Situation.Stage == FlightStage.Arrival
@@ -331,11 +341,10 @@ internal sealed class FlightOperations
         if (Ready("approach", Situation.Stage == FlightStage.Arrival && !approach, delay))
         {
             approach = sentApproachNotice = true;
-            if (runway.Length == 0)
-                return Say("approach", $"{arr} Approach", $"radar contact, {wind}. Continue inbound, runway information follows.");
+
             arrivalRunway ??= Situation.SuggestedRunway;
-            initiated.Add("approach-runway");
-            return Say("approach", $"{arr} Approach", $"radar contact, {wind}. Expect runway {runway}. Continue your published approach and report final with runway in sight.");
+            if (arrivalRunway is not null) initiated.Add("approach-runway");
+            return Say("approach", $"{arr} Approach", ApproachContact(plan));
         }
         if (Ready("approach-runway", Situation.Stage == FlightStage.Arrival && approach && runway.Length > 0, 2))
         {

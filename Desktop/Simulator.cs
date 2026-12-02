@@ -7,6 +7,8 @@ internal sealed class Simulator : IDisposable
     private DateTimeOffset retryAfter, lastData;
     private const uint TrafficRadiusMeters = 55_560;
     private const uint AircraftObjectType = 2;
+    private const uint SimulationFramePeriod = 3;
+    private const uint PositionFrameInterval = 3;
     private bool confirmed, trafficAvailable;
     private DateTimeOffset nextTrafficRequest;
     private uint? ownObjectId;
@@ -69,7 +71,7 @@ internal sealed class Simulator : IDisposable
                     Add("VERTICAL SPEED", "feet per second");
                     Add("PLANE ALT ABOVE GROUND", "feet");
                     Add("AIRSPEED INDICATED", "knots");
-                    Verify(Request(connection, 1, 1, 0, 4, 0, 0, 0, 0));
+                    Verify(Request(connection, 1, 1, 0, SimulationFramePeriod, 0, 0, PositionFrameInterval, 0));
                     Add("COM ACTIVE FREQUENCY:1", "Hz", 2);
                     Add("COM STANDBY FREQUENCY:1", "Hz", 2);
                     Add("COM ACTIVE FREQUENCY:2", "Hz", 2);
