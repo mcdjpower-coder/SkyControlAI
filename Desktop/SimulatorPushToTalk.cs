@@ -6,7 +6,9 @@ using System.Text.Json;
 
 internal sealed class SimulatorPushToTalk : IDisposable
 {
-    private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "ptt-settings.json");
+    private static readonly string SettingsPath = Path.Combine(
+        Environment.GetEnvironmentVariable("SKYCONTROL_PROFILE_DIR") is { } profile && Path.IsPathFullyQualified(profile)
+            ? profile : AppContext.BaseDirectory, "ptt-settings.json");
     private const int ShiftKey = 0x10, ControlKey = 0x11, AltKey = 0x12;
     private const int JoystickSlots = 16;
     private readonly Func<bool> start;

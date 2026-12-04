@@ -12,6 +12,72 @@ static void Check(bool condition, string name)
 static FlightPlan Parse(string xml) => SimBrief.Parse(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
 
 var manual = new FlightPlan(" eddb ", "eddf", "dlh300", " DCT ");
+var taxiA = new GroundPoint(50.04, 8.585);
+var taxiB = new GroundPoint(50.041, 8.585);
+var taxiC = new GroundPoint(50.042, 8.585);
+var taxiLong = new GroundPoint(50.041, 8.59);
+var taxiFar = new GroundPoint(50.08, 8.65);
+var taxiNetwork = new TaxiNetwork([[taxiA, taxiB, taxiC], [taxiA, taxiLong, taxiC], [taxiFar, new(50.081, 8.65)]]);
+Check(taxiNetwork.FindPath(taxiA, taxiC).SequenceEqual([taxiA, taxiB, taxiC]), "Taxi planner follows the shortest connected rollways");
+Check(taxiNetwork.FindPath(taxiA, taxiFar).Count == 0, "Taxi planner refuses disconnected ground routes");
+using (var pilotsDocument = System.Text.Json.JsonDocument.Parse("""
+    [{"callsign":"DLH901","latitude":50.1,"longitude":8.5,"altitude":3100,"name":"ignored"},
+     {"callsign":"BAD1","latitude":91,"longitude":8.5,"altitude":3100}, null]
+    """))
+    Check(VatsimTraffic.ReadPilots(pilotsDocument.RootElement).SequenceEqual([new NetworkPilot("DLH901", 50.1, 8.5, 3100)]),
+        "VATSIM layer keeps operational pilot fields and drops invalid targets");
+
+var ownTraffic = new AircraftPosition(0, 0, 5000, new AircraftMotion(false, 180, 0, 0, 0));
+Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5500), new(2, 0.01, 0, 9000)]) is
+    { Clock: 3, RelativeAltitude: 500, Target.Id: 1 }, "Traffic filters altitude and announces the relative clock position");
+Check(TrafficAdvisory.Find(ownTraffic with { Motion = ownTraffic.Motion! with { OnGround = true } },
+    [new(1, 0, 0.05, 5500)]) is null, "Traffic stays quiet on the ground");
+
+var trafficPacket = new byte[72];
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket, 72);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(8), 9);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(12), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(16), 23);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(20), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(trafficPacket.AsSpan(36), 4);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(40), 50);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(48), 8);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(56), 5000);
+System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(trafficPacket.AsSpan(64), 1);
+Check(TrafficAircraft.Decode(trafficPacket) is { Id: 23, OnGround: true },
+    "Traffic decoder keeps ground aircraft for the map");
+Check(TrafficAdvisory.Find(ownTraffic, [new(1, 0, 0.05, 5000, OnGround: true)]) is null,
+    "Ground targets are excluded from airborne voice advisories");
+
+var labelledPacket = new byte[360];
+trafficPacket.CopyTo(labelledPacket, 0);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(labelledPacket, 360);
+System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(labelledPacket.AsSpan(36), 6);
+System.Text.Encoding.ASCII.GetBytes("DLH300").CopyTo(labelledPacket, 72);
+System.Text.Encoding.ASCII.GetBytes("Airbus A320").CopyTo(labelledPacket, 104);
+Check(TrafficAircraft.Decode(labelledPacket) is { Callsign: "DLH300", Model: "Airbus A320", OnGround: true },
+    "Traffic decodes the optional simulator callsign and model");
+Array.Clear(labelledPacket, 72, 288);
+Check(TrafficAircraft.Decode(labelledPacket)?.Label == "Ziel #23", "Missing simulator callsign uses the object ID");
+
+var atis = AtisReport.Compose("EDDF", "METAR EDDF 300650Z AUTO VRB02KT 3600 BR OVC004 01/01 Q1030 TEMPO 6000");
+Check(atis is not null && atis.Contains("information Golf") && atis.Contains("Wind variable at 2 knots") &&
+    atis.Contains("Visibility 3600 meters") && atis.Contains("Overcast at 400 feet") &&
+    atis.Contains("Q N H 1 0 3 0") && !atis.Contains("6000 meters"), "ATIS reads observed weather and skips temporary forecast");
+Check(AtisReport.Compose("EDDF", "METAR EDDB 300650Z 00000KT CAVOK") is null, "ATIS rejects the wrong station");
+Check(AtisReport.Compose("EDDB", "EDDB 300650Z 00000KT CAVOK M02/M04 Q1029") is { } calm &&
+    calm.Contains("Wind calm") && calm.Contains("Temperature minus 2"), "ATIS handles calm winds and negative temperature");
+string stationFixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+try
+{
+    File.WriteAllText(stationFixture, "airport_ident,type,description,frequency_mhz\nEDDB,GND,Berlin Ground,129.505\nEDDB,TWR,North,120.030\nEDDB,TWR,South,118.805\nEDDB,ATIS,Bad,999\n");
+    var stationDirectory = new StationDirectory(stationFixture);
+    Check(stationDirectory.UniqueChannel("EDDB", "GND") == 129505000 &&
+        stationDirectory.UniqueChannel("EDDB", "TWR") is null && stationDirectory.Find("EDDB").Count() == 3,
+        "Station lookup keeps 8.33 kHz channels and avoids ambiguous handoffs");
+}
+finally { File.Delete(stationFixture); }
+
 Check(manual.Departure == "EDDB" && manual.Callsign == "DLH300", "Manual plan normalization");
 const string xml = """
 <OFP><origin><icao_code>EDDB</icao_code></origin><destination><icao_code>EDDF</icao_code></destination>
@@ -86,6 +152,7 @@ Check(copilot.CopilotTransmission(CopilotAction.IfrClearance) is null &&
     "Copilot uses the VFR departure flow");
 
 CrewTests.Run();
+ExtrasTests.Run();
 var directory = new AirportDirectory(Path.Combine(Directory.GetCurrentDirectory(), "Data"));
 var berlin = directory.Find("EDDB")!;
 var frankfurt = directory.Find("EDDF")!;
@@ -111,6 +178,7 @@ flight.Receive("request taxi");
 flight.UpdateAircraft(Sample(east.Latitude, east.Longitude, true, 3, wind: 250));
 Check(flight.Situation.SuggestedRunway?.Designator == east.Designator, "Taxi runway remains assigned after wind shift");
 Check(flight.TakeSurfaceNotice()?.Message.Contains("hold short runway") == true && flight.TakeSurfaceNotice() is null, "Ground calls hold short once after taxi instructions");
+flight.UpdateAircraft(Sample(east.Latitude, east.Longitude, true, 0, wind: 250));
 flight.Receive("holding short");
 Check(flight.Receive("ready for departure, runway clear").Message.Contains("cleared for takeoff"), "Hold-short and clear-runway report unlock takeoff");
 flight.UpdateAircraft(Sample(berlin.Latitude - 0.12, berlin.Longitude, false, 240, altitude: 12000));
@@ -138,6 +206,10 @@ var withRouteTokens = Parse(xml.Replace("<icao_code>EDDF", "<icao_code>LEPA")
 Check(withRouteTokens.DepartureRunway == "24L" && withRouteTokens.ArrivalRunway == "06L", "Runways parsed from briefing route");
 var usingIfps = Parse(xml.Replace("<route>DCT</route>", "<route>DCT</route><route_ifps>EDDB/24L DCT EDDF/25C</route_ifps>"));
 Check(usingIfps.DepartureRunway == "24L" && usingIfps.ArrivalRunway == "25C", "IFPS runway fallback");
+Check(directory.ResolveMappedRunway("UEEE", "23")?.Designator == "23L", "Yakutsk arrival maps to the only open runway 23 threshold");
+Check(directory.ResolveMappedRunway("EDDF", "25") is null &&
+    directory.ResolveMappedRunway("UEEE", "23R") is null &&
+    directory.ResolveMappedRunway("EDDF", "25L")?.Designator == "25L", "Map runway resolution preserves explicit sides and rejects ambiguous runway numbers");
 var priority = new RadioSession(directory);
 priority.SetPlan(withRouteTokens, FlightRules.Ifr);
 priority.UpdateAircraft(Sample(berlin.Latitude, berlin.Longitude, true, 0, wind: 70));
@@ -156,11 +228,24 @@ var started = DateTimeOffset.Parse("2026-11-29T12:00:00Z");
 Check(recorder.Observe(Sample(52.3, 13.5, true, 0), started) is null && !recorder.Active,
     "Logbook ignores ground-only sessions");
 recorder.Observe(Sample(52.3, 13.5, false, 130), started.AddSeconds(1));
-recorder.Observe(Sample(52.301, 13.5, false, 130), started.AddSeconds(3));
+var beforeLanding = Sample(52.301, 13.5, false, 130);
+recorder.Observe(beforeLanding with { Motion = beforeLanding.Motion! with { VerticalSpeedFpm = -234 } }, started.AddSeconds(3));
 Check(recorder.Observe(Sample(52.302, 13.5, true, 35), started.AddSeconds(4)) is null, "Logbook tolerates brief ground contact");
+var pilotCallouts = new PilotCallouts();
+var rollingCallout = new AircraftPosition(52.3, 13.5, 160,
+    new AircraftMotion(true, 135, 240, 0, 0, IndicatedAirspeedKt: 130));
+Check(pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).SequenceEqual(["V one"]) &&
+    !pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).Any(), "V1 uses indicated speed and calls once");
+rollingCallout = rollingCallout with { Motion = rollingCallout.Motion! with { IndicatedAirspeedKt = 135 } };
+Check(pilotCallouts.Observe(rollingCallout, FlightStage.GroundRoll, 125, 135).SequenceEqual(["Rotate"]),
+    "Rotate uses the entered VR");
+var climbingCallout = rollingCallout with { Motion = rollingCallout.Motion! with {
+    OnGround = false, HeightAboveGroundFeet = 50, VerticalSpeedFpm = 450 } };
+Check(pilotCallouts.Observe(climbingCallout, FlightStage.EnRoute, 125, 135).SequenceEqual(["Positive rate"]),
+    "Positive rate follows an observed takeoff roll");
 var completed = recorder.Observe(Sample(52.302, 13.5, true, 20), started.AddSeconds(12));
 Check(completed is { Landed: true, Callsign: "DLH300", DistanceNm: > 0 } &&
-    completed.AirTime == TimeSpan.FromSeconds(2), "Logbook closes with observed flight metrics after landing");
+    completed.AirTime == TimeSpan.FromSeconds(2) && completed.LandingRateFpm == -234, "Logbook closes with observed flight metrics after landing");
 recorder.Observe(Sample(52.3, 13.5, false, 140), started.AddSeconds(20));
 Check(recorder.Finish(started.AddSeconds(22)) is { Landed: false } &&
     recorder.Observe(Sample(52.31, 13.5, false, 140), started.AddSeconds(23)) is null && !recorder.Active,
@@ -220,6 +305,7 @@ var navlogPlan = Parse(xml.Replace("</OFP>", """
 Check(navlogPlan.Fixes.SequenceEqual([new RouteFix("LURON", 52.12, 13.25), new RouteFix("VADAT", 50.4, 10.8)]),
     "SimBrief navlog keeps ordered valid coordinates");
 
+AtcInitiativeTests.Run(directory);
 var airborne = new RadioSession(directory);
 airborne.UpdateAircraft(Sample(51, 11, false, 450, altitude: 34200));
 airborne.SetPlan(new FlightPlan("EDDB", "LEPA", "DLH300", "DCT"), FlightRules.Ifr);
@@ -236,13 +322,33 @@ var palma = directory.Find("LEPA")!;
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.9, palma.Longitude, false, 370, altitude: 34200));
 Check(airborne.NextAirborneCall == CopilotAction.Descent && airborne.TakeAirborneNotice()?.Message.Contains("ready for descent") == true &&
     airborne.TakeAirborneNotice() is null, "Approaching estimated descent window prompts once");
-Check(airborne.Receive("request descent").Message.Contains("pilot's discretion"), "Descent can be acknowledged near destination");
+Check(airborne.Receive("request descent").Message.Contains("descend and maintain"), "Descent assigns a concrete altitude near destination");
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.05, palma.Longitude, false, 350, altitude: 30000));
 Check(airborne.Situation.Stage == FlightStage.EnRoute, "High over destination does not count as approach");
 airborne.UpdateAircraft(Sample(palma.Latitude + 0.05, palma.Longitude, false, 185, altitude: 7000));
 Check(airborne.NextAirborneCall == CopilotAction.Approach &&
     airborne.TakeAirborneNotice()?.Controller == "LEPA Approach" && !airborne.OperationalActions.Contains(CopilotAction.Landing),
     "Arrival uses the destination controller and requires the landing envelope");
+
+var yakutsk = directory.Find("UEEE")!;
+var yakutskApproach = new RadioSession(directory);
+yakutskApproach.SetPlan(new FlightPlan("UHMM", "UEEE", "DLH300", "DCT", arrivalRunway: "23"), FlightRules.Ifr);
+yakutskApproach.UpdateAircraft(Sample(yakutsk.Latitude + 58 / 60.0, yakutsk.Longitude, false, 290, altitude: 13500));
+var yakutskContact = yakutskApproach.Receive("request approach");
+Check(yakutskContact.Controller == "UEEE Approach" && yakutskContact.Message.Contains("Expect runway 23L") &&
+    yakutskContact.Message.Contains("report established") && !yakutskApproach.OperationalActions.Contains(CopilotAction.Landing),
+    "Yakutsk initial approach gives the planned runway and keeps landing clearance gated at 58 NM");
+
+var plannedCruise = Parse(xml.Replace("<route>DCT</route>", "<route>DCT</route><initial_altitude>34000</initial_altitude>"));
+Check(plannedCruise.CruiseAltitudeFeet == 34000, "SimBrief import retains planned cruise altitude");
+var centerCruise = new RadioSession(directory);
+centerCruise.SetPlan(plannedCruise, FlightRules.Ifr);
+centerCruise.UpdateAircraft(Sample(51, 11, false, 320, altitude: 6200));
+Check(centerCruise.Receive("center contact").Message.Contains("climb and maintain flight level 340") &&
+    centerCruise.Receive("maintain 34000 feet").Message.Contains("negative") &&
+    centerCruise.Receive("maintain FL340").Message.Contains("readback correct") &&
+    !centerCruise.OperationalActions.Contains(CopilotAction.CenterContact),
+    "Center assigns planned flight level once and requires a flight-level readback");
 
 Check(new AircraftPosition(49, 9, 34316, new AircraftMotion(false, 460, 200, 310, 23, 34000)).RadioLevel
     == "flight level 340", "A flight level report uses pressure altitude, not geometric height");

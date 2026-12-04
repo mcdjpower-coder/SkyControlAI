@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace SkyControl;
 
 public enum FlightRules { Ifr, Vfr }
-public enum CopilotAction { RadioCheck, IfrClearance, VfrDeparture, DepartureWeather, ArrivalWeather, IfrReadback, Pushback, Taxi, HoldingShort, Takeoff, DepartureContact, Approach, Landing, GoAround, RunwayVacated, CenterContact, PositionReport, Descent }
+public enum CopilotAction { RadioCheck, IfrClearance, VfrDeparture, DepartureWeather, ArrivalWeather, IfrReadback, Pushback, Taxi, HoldingShort, Takeoff, DepartureContact, Approach, Landing, GoAround, RunwayVacated, CenterContact, PositionReport, Descent, VfrIntentions, AltitudeReadback }
 public enum RadioPhase { WaitingForPlan, Ready, Readback, ClearanceAcknowledged }
 public sealed record RadioReply(string Controller, string Message, string? WeatherAirport = null);
 
@@ -13,10 +13,18 @@ public sealed class RadioSession
     private AircraftPosition? latest;
     private bool vfrDepartureAcknowledged;
     public bool Airborne => latest?.Motion is { OnGround: false };
+    public string? AltitudeReadback => operations.PendingAltitude is { } pending ? pending.Instruction : null;
     public CopilotAction? NextAirborneCall => operations.NextAirborneCall;
     public RadioReply? TakeAirborneNotice() => plan is null ? null : operations.TakeNotice(plan);
     public RadioReply? TakeSurfaceNotice() =>
         plan is null ? null : operations.TakeSurfaceNotice(plan, rules, Phase, DepartureAuthorized);
+    /// <summary>Der ATC gibt von sich aus Infos und Anweisungen (statt nur zu antworten).</summary>
+    public RadioReply? TakeInitiative(DateTimeOffset now, bool readyForPushback = true) =>
+        plan is null ? null : operations.TakeInitiative(plan, rules, Phase, DepartureAuthorized, now, readyForPushback);
+    public double InitiativeDelaySeconds { get => operations.InitiativeDelaySeconds; set => operations.InitiativeDelaySeconds = Math.Max(0, value); }
+    public bool DepartureCleared => DepartureAuthorized;
+    public bool TakeoffCleared => operations.TakeoffCleared;
+    public FlightRules Rules => rules;
     public RadioSession(AirportDirectory? airports = null) => operations = new FlightOperations(airports);
     public FlightSituation Situation => operations.Situation;
     public IEnumerable<CopilotAction> OperationalActions => operations.Available(DepartureAuthorized);
@@ -32,19 +40,31 @@ public sealed class RadioSession
     public RadioPhase Phase { get; private set; }
     public string Pilot => plan?.Callsign ?? "Pilot";
 
-    public void SetPlan(FlightPlan flightPlan, FlightRules flightRules)
+    public bool SetPlan(FlightPlan flightPlan, FlightRules flightRules)
     {
         if (plan is not null && plan.Departure == flightPlan.Departure && plan.Arrival == flightPlan.Arrival &&
-            plan.Callsign == flightPlan.Callsign && plan.Route == flightPlan.Route &&
-            plan.DepartureRunway == flightPlan.DepartureRunway && plan.ArrivalRunway == flightPlan.ArrivalRunway &&
-            rules == flightRules) return;
+            plan.Callsign == flightPlan.Callsign && rules == flightRules)
+        {
+            // An amendment on the same flight may require a new route readback,
+            // but weather, pushback and the radio session do not restart.
+            bool routeChanged = !string.Equals(NormalizeRoute(plan.Route), NormalizeRoute(flightPlan.Route),
+                StringComparison.OrdinalIgnoreCase);
+            if (rules == FlightRules.Ifr && !Airborne && routeChanged) Phase = RadioPhase.Ready;
+            plan = flightPlan;
+            operations.Update(plan, latest);
+            return false;
+        }
         plan = flightPlan;
         rules = flightRules;
         Phase = RadioPhase.Ready;
         vfrDepartureAcknowledged = false;
         operations.Reset();
+        operations.SetRules(flightRules);
         operations.Update(plan, latest);
+        return true;
     }
+
+    private static string NormalizeRoute(string route) => Regex.Replace(route, @"\s+", " ");
 
     public string? CopilotTransmission(CopilotAction action)
     {
@@ -54,12 +74,15 @@ public sealed class RadioSession
 
         return action switch
         {
+            CopilotAction.AltitudeReadback when AltitudeReadback is { } instruction => $"{instruction}, {plan.Callsign}.",
             CopilotAction.IfrClearance when rules == FlightRules.Ifr && !Airborne =>
                 $"Request IFR clearance to {plan.Arrival}, {plan.Callsign}.",
             CopilotAction.IfrReadback when rules == FlightRules.Ifr && !Airborne && Phase == RadioPhase.Readback =>
                 $"Cleared to {plan.Arrival} as filed, {plan.Callsign}.",
             CopilotAction.VfrDeparture when rules == FlightRules.Vfr && !Airborne =>
                 $"Request VFR departure, {plan.Callsign}.",
+            CopilotAction.VfrIntentions when rules == FlightRules.Vfr && !Airborne =>
+                $"VFR departing {operations.DepartureDirection(plan)}, 3500 feet, {plan.Callsign}.",
             CopilotAction.DepartureWeather => $"Request departure weather for {plan.Departure}, {plan.Callsign}.",
             CopilotAction.ArrivalWeather => $"Request arrival weather for {plan.Arrival}, {plan.Callsign}.",
             CopilotAction.Pushback => $"Request pushback, {plan.Callsign}.",
@@ -93,6 +116,20 @@ public sealed class RadioSession
             string airport = Says("arrival") || Says("destination") || Says("ankunft") || Says(plan.Arrival.ToLowerInvariant())
                 ? plan.Arrival : plan.Departure;
             return new RadioReply(airport + " Wetter", "", airport);
+        }
+        if (operations.PendingAltitude is { } pending &&
+            (Says("maintain") || Says("readback") || Says("read back") ||
+             (Says("feet") || Says("flight level") || Regex.IsMatch(words, @"\bfl\s*\d{2,3}\b")) &&
+             !Says("checking in") && !Says("position report") && !Says("departure contact")))
+        {
+            var altitude = Regex.Match(words, @"\b(?:(?:flight level|fl)\s*(?<level>[0-9]{2,3})|(?<feet>[0-9]{3,5})\s*feet)\b");
+            bool isLevel = altitude.Groups["level"].Success;
+            int stated = int.TryParse(altitude.Groups[isLevel ? "level" : "feet"].Value, out var amount)
+                ? amount * (isLevel ? 100 : 1) : 0;
+            bool correct = stated == pending.Feet && isLevel == (pending.Feet >= 18000);
+            if (correct) operations.ConfirmAltitude();
+            return new RadioReply(pending.Station, correct ? $"{Pilot}, readback correct."
+                : $"{Pilot}, negative. {pending.Instruction}. Read back altitude.");
         }
         CopilotAction? operational = Says("go around") || Says("going around") ? CopilotAction.GoAround
             : Says("runway vacated") ? CopilotAction.RunwayVacated

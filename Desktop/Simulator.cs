@@ -5,7 +5,15 @@ internal sealed class Simulator : IDisposable
 {
     private IntPtr connection;
     private DateTimeOffset retryAfter, lastData;
-    private bool confirmed;
+    private const uint TrafficRadiusMeters = 55_560;
+    private const uint AircraftObjectType = 2;
+    private const uint SimulationFramePeriod = 3;
+    private const uint PositionFrameInterval = 3;
+    private bool confirmed, trafficAvailable;
+    private DateTimeOffset nextTrafficRequest;
+    private uint? ownObjectId;
+    private readonly Dictionary<uint, (TrafficAircraft Target, DateTimeOffset Seen)> traffic = new();
+    public IEnumerable<TrafficAircraft> NearbyTraffic => traffic.Values.Select(entry => entry.Target);
 
     public static readonly (string Label, string Variable, string On, string Off)[] AuxiliaryLights =
     [
@@ -60,7 +68,10 @@ internal sealed class Simulator : IDisposable
                     Add("AMBIENT WIND DIRECTION", "degrees");
                     Add("AMBIENT WIND VELOCITY", "knots");
                     Add("PRESSURE ALTITUDE", "meters");
-                    Verify(Request(connection, 1, 1, 0, 4, 0, 0, 0, 0));
+                    Add("VERTICAL SPEED", "feet per second");
+                    Add("PLANE ALT ABOVE GROUND", "feet");
+                    Add("AIRSPEED INDICATED", "knots");
+                    Verify(Request(connection, 1, 1, 0, SimulationFramePeriod, 0, 0, PositionFrameInterval, 0));
                     Add("COM ACTIVE FREQUENCY:1", "Hz", 2);
                     Add("COM STANDBY FREQUENCY:1", "Hz", 2);
                     Add("COM ACTIVE FREQUENCY:2", "Hz", 2);
@@ -74,7 +85,23 @@ internal sealed class Simulator : IDisposable
                     Verify(MapEvent(connection, 14, "LANDING_LIGHTS_SET"));
                     if (RegisterAuxiliaryLights())
                         Request(connection, 3, 3, 0, 4, 0, 0, 0, 0);
+                    trafficAvailable = AddDefinition(connection, 4, "PLANE LATITUDE", "degrees", 4, 0, uint.MaxValue) >= 0 &&
+                        AddDefinition(connection, 4, "PLANE LONGITUDE", "degrees", 4, 0, uint.MaxValue) >= 0 &&
+                        AddDefinition(connection, 4, "PLANE ALTITUDE", "feet", 4, 0, uint.MaxValue) >= 0 &&
+                        AddDefinition(connection, 4, "SIM ON GROUND", "bool", 4, 0, uint.MaxValue) >= 0;
+                    if (trafficAvailable)
+                    {
+                        AddDefinition(connection, 4, "ATC ID", null, 6, 0, uint.MaxValue);
+                        AddDefinition(connection, 4, "TITLE", null, 9, 0, uint.MaxValue);
+                    }
                     Status = "SimConnect verbunden · warte auf Flugdaten";
+                }
+                if (id == 9 && size is 72 or 360)
+                {
+                    var packet = new byte[size];
+                    Marshal.Copy(data, packet, 0, packet.Length);
+                    if (TrafficAircraft.Decode(packet) is { } target && target.Id != ownObjectId)
+                        traffic[target.Id] = (target, now);
                 }
                 if (id == 8 && size >= AircraftPosition.PacketSize && size <= 4096)
                 {
@@ -93,12 +120,24 @@ internal sealed class Simulator : IDisposable
                     if (AircraftRadios.Decode(packet) is { } radios) Radios = radios;
                     if (AircraftPosition.FromSimConnect(packet) is { } position)
                     {
+                        ownObjectId = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(16));
                         Position = position;
                         lastData = now;
                         Status = "SimConnect verbunden · Live-Daten";
                     }
                 }
             }
+
+            if (trafficAvailable && Position is not null && now >= nextTrafficRequest)
+            {
+                nextTrafficRequest = now.AddSeconds(3);
+                try { trafficAvailable = RequestTraffic(connection, 4, 4, TrafficRadiusMeters, AircraftObjectType) >= 0; }
+                catch (EntryPointNotFoundException) { trafficAvailable = false; }
+                foreach (var stale in traffic.Where(entry => now - entry.Value.Seen > TimeSpan.FromSeconds(8)).Select(entry => entry.Key).ToArray())
+                    traffic.Remove(stale);
+            }
+            else if (Position is null || !trafficAvailable)
+                traffic.Clear();
 
             if (now - lastData > TimeSpan.FromSeconds(15))
                 Disconnect("Keine aktuellen Flugdaten · erneuter Verbindungsversuch");
@@ -174,7 +213,10 @@ internal sealed class Simulator : IDisposable
             try { Close(connection); }
             finally { connection = IntPtr.Zero; }
         }
-        confirmed = false;
+        confirmed = trafficAvailable = false;
+        ownObjectId = null;
+        nextTrafficRequest = default;
+        traffic.Clear();
         Position = null;
         Radios = null;
         Array.Clear(LightStates);
@@ -195,10 +237,13 @@ internal sealed class Simulator : IDisposable
     private static extern int Next(IntPtr handle, out IntPtr data, out uint size);
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", ExactSpelling = true, CharSet = CharSet.Ansi)]
-    private static extern int AddDefinition(IntPtr handle, uint definition, string name, string unit, uint type, float epsilon, uint datum);
+    private static extern int AddDefinition(IntPtr handle, uint definition, string name, string? unit, uint type, float epsilon, uint datum);
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject", ExactSpelling = true)]
     private static extern int Request(IntPtr handle, uint request, uint definition, uint obj, uint period, uint flags, uint origin, uint interval, uint limit);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObjectType", ExactSpelling = true)]
+    private static extern int RequestTraffic(IntPtr handle, uint request, uint definition, uint radiusMeters, uint objectType);
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [DllImport("SimConnect.dll", EntryPoint = "SimConnect_MapClientEventToSimEvent", ExactSpelling = true, CharSet = CharSet.Ansi)]
     private static extern int MapEvent(IntPtr handle, uint eventId, string name);

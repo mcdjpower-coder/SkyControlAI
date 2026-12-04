@@ -4,7 +4,7 @@ internal sealed class RadioDesk : UserControl
 {
     private readonly RadioSession session;
     private readonly PreferencesStore preferences;
-    private readonly HashSet<CopilotAction> automaticCalls = [];
+    private readonly CopilotAutomation automation = new();
     private readonly TableLayoutPanel grid;
     private readonly Label title = DeskTheme.Label("Funkzentrale", 24, true);
     private readonly FlowLayoutPanel copilotPanel;
@@ -16,6 +16,10 @@ internal sealed class RadioDesk : UserControl
     private CancellationTokenSource voiceInterrupt = new();
     private CancellationTokenSource tourInterrupt = new();
     public Func<int>? OutputDevice { get; set; }
+    public Func<string, bool, uint?>? GroundHandoff { get; set; }
+
+    /// <summary>false, solange z. B. das Boarding läuft: Der Copilot ruft dann den Pushback noch nicht.</summary>
+    public Func<bool>? ReadyToDepart { get; set; }
     private readonly CancellationToken cancellation;
     private readonly Label active = new() { AutoSize = true, Text = "Kein aktiver Flugplan" };
     private readonly Label phase = new() { AutoSize = true };
@@ -29,6 +33,22 @@ internal sealed class RadioDesk : UserControl
         AccessibleName = "Funkspruch"
     };
     private bool weatherPending;
+    private DateTimeOffset trafficNextCall;
+    private uint? lastTrafficTarget;
+
+    public void UpdateTraffic(AircraftPosition? own, IEnumerable<TrafficAircraft> traffic)
+    {
+        if (TrafficAdvisory.Find(own, traffic) is not { } advisory)
+        {
+            lastTrafficTarget = null;
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        if (advisory.Target.Id == lastTrafficTarget || now < trafficNextCall) return;
+        lastTrafficTarget = advisory.Target.Id;
+        trafficNextCall = now.AddSeconds(20);
+        Reply("Verkehrshinweis · MSFS", advisory.Phrase);
+    }
     private readonly ListBox copilotRequests = new() {
         AccessibleName = "Copilot-Anfrage", IntegralHeight = false, Width = 260, Height = 142
     };
@@ -186,9 +206,11 @@ internal sealed class RadioDesk : UserControl
             }
             else if (!session.Airborne)
                 options.Add(new(CopilotAction.VfrDeparture, "VFR-Abflug anfragen"));
-            options.Add(new(CopilotAction.DepartureWeather, "Wetter am Abflugplatz"));
-            options.Add(new(CopilotAction.ArrivalWeather, "Wetter am Zielplatz"));
+            options.Add(new(CopilotAction.DepartureWeather, "ATIS am Abflugplatz"));
+            options.Add(new(CopilotAction.ArrivalWeather, "ATIS am Zielplatz"));
         }
+        if (session.AltitudeReadback is not null)
+            options.Add(new(CopilotAction.AltitudeReadback, "Höhenfreigabe zurücklesen"));
         activeOperations = session.OperationalActions.ToArray();
         foreach (var action in activeOperations)
         {
@@ -197,7 +219,7 @@ internal sealed class RadioDesk : UserControl
                 CopilotAction.Pushback => "Pushback anfragen",
                 CopilotAction.Taxi => "Rollinformationen anfragen",
                 CopilotAction.HoldingShort => "Am Rollhalt melden",
-                CopilotAction.Takeoff => "Piste frei · Start anfragen",
+                CopilotAction.Takeoff => "Startbereit · Startfreigabe anfragen",
                 CopilotAction.DepartureContact => "Bei Departure melden",
                 CopilotAction.CenterContact => "Bei der Streckenflugstelle melden",
                 CopilotAction.PositionReport => "Position und Höhe melden",
@@ -229,8 +251,7 @@ internal sealed class RadioDesk : UserControl
 
     public void SetPlan(FlightPlan plan, FlightRules rules)
     {
-        session.SetPlan(plan, rules);
-        automaticCalls.Clear();
+        if (session.SetPlan(plan, rules)) automation.Reset();
         hasPlan = true;
         flightRules = rules;
         RefreshCopilotOptions();
@@ -270,28 +291,46 @@ internal sealed class RadioDesk : UserControl
             RefreshCopilotOptions();
         }
         UpdatePhase();
-        if (session.TakeSurfaceNotice() is { } surfaceNotice)
-            Reply(surfaceNotice.Controller, surfaceNotice.Message);
-        if (session.TakeAirborneNotice() is { } notice)
+        var now = DateTimeOffset.UtcNow;
+        if (preferences.Current.AtcInitiative)
         {
-            if (session.NextAirborneCall is { } next)
+            // Der ATC meldet sich von selbst, wenn weder Pilot noch Copilot rechtzeitig rufen.
+            if (session.TakeInitiative(now, ReadyToDepart?.Invoke() ?? true) is { } initiative)
             {
-                for (int i = 0; i < copilotRequests.Items.Count; i++)
-                {
-                    if (copilotRequests.Items[i] is not CopilotOption option || option.Action != next) continue;
-                    copilotRequests.SelectedIndex = i;
-                    break;
-                }
+                Reply(initiative.Controller, initiative.Message);
+                RefreshCopilotOptions();
+                UpdatePhase();
             }
-            Reply(notice.Controller, notice.Message);
+        }
+        else
+        {
+            if (session.TakeSurfaceNotice() is { } surfaceNotice)
+                Reply(surfaceNotice.Controller, surfaceNotice.Message);
+            if (session.TakeAirborneNotice() is { } notice)
+            {
+                if (session.NextAirborneCall is { } next)
+                {
+                    for (int i = 0; i < copilotRequests.Items.Count; i++)
+                    {
+                        if (copilotRequests.Items[i] is not CopilotOption option || option.Action != next) continue;
+                        copilotRequests.SelectedIndex = i;
+                        break;
+                    }
+                }
+                Reply(notice.Controller, notice.Message);
+            }
         }
 
-        if (!preferences.Current.AutoCopilot || aircraft?.Motion is not { OnGround: false } ||
-            session.NextAirborneCall is not (CopilotAction.DepartureContact or CopilotAction.CenterContact
-                or CopilotAction.Descent or CopilotAction.Approach) ||
-            session.NextAirborneCall is not { } action || automaticCalls.Contains(action) ||
+        if (preferences.Current.AutoCopilot && autoReadback.Checked &&
+            session.CopilotTransmission(CopilotAction.AltitudeReadback) is { } altitudeReadback)
+        {
+            _ = SendAsync(altitudeReadback, copilot: true);
+            return;
+        }
+
+        if (!preferences.Current.AutoCopilot ||
+            automation.Next(session, aircraft, now, ReadyToDepart?.Invoke() ?? true) is not { } action ||
             session.CopilotTransmission(action) is not { } transmission) return;
-        automaticCalls.Add(action);
         _ = SendAsync(transmission, copilot: true);
     }
 
@@ -311,12 +350,22 @@ internal sealed class RadioDesk : UserControl
         Append(copilot ? $"Copilot · {session.Pilot}" : session.Pilot, transmission.Trim(), Color.FromArgb(110, 214, 255));
         if (copilot && voiceEnabled.Checked) _ = SpeakAsync(transmission, copilot: true);
         RadioPhase previous = session.Phase;
+        var previousAltitudeReadback = session.AltitudeReadback;
         var response = session.Receive(transmission);
+        if (previousAltitudeReadback != session.AltitudeReadback) RefreshCopilotOptions();
         if (previous != session.Phase || !activeOperations.SequenceEqual(session.OperationalActions)) RefreshCopilotOptions();
         UpdatePhase();
         if (response.WeatherAirport is not { } airport)
         {
-            Reply(response.Controller, response.Message);
+            if (previous == RadioPhase.Readback && session.Phase == RadioPhase.ClearanceAcknowledged &&
+                GroundHandoff?.Invoke(response.Controller.Split(' ')[0], preferences.Current.AutoCopilot) is { } frequency)
+            {
+                string channel = AircraftRadios.Display(frequency);
+                string spokenChannel = string.Join(" ", channel.Select(character => character == '.' ? "decimal" : character.ToString()));
+                Reply(response.Controller, $"{session.Pilot}, readback correct. Contact Ground {channel} when ready.",
+                    $"{session.Pilot}, readback correct. Contact Ground {spokenChannel} when ready.");
+            }
+            else Reply(response.Controller, response.Message);
             return;
         }
         if (weatherPending) { Append(response.Controller, "Ein Wetterabruf läuft bereits.", Color.Gold); return; }
@@ -324,7 +373,13 @@ internal sealed class RadioDesk : UserControl
         try
         {
             string metar = await weather.GetMetarAsync(airport, cancellation);
-            if (!IsDisposed) Reply(response.Controller, metar, metar.Contains(airport) ? $"Weather report for {airport} is available in the radio log." : "No weather report available.");
+            if (IsDisposed) return;
+            if (AtisReport.Compose(airport, metar) is { } report)
+            {
+                Append($"{airport} Wetter", metar, DeskTheme.Muted);
+                Reply($"{airport} ATIS · Simulation", report);
+            }
+            else Reply($"{airport} Wetter", metar, "No METAR available.");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
@@ -351,6 +406,8 @@ internal sealed class RadioDesk : UserControl
             volume: (copilot ? preferences.Current.CopilotVolume : preferences.Current.ControllerVolume) / 100f);
 
     public FlightSituation FlightState => session.Situation;
+    public bool DepartureCleared => session.DepartureCleared;
+    public bool TakeoffCleared => session.TakeoffCleared;
 
     /// <summary>Sprachausgabe für Kabinen- und Cockpit-Ansagen der Crew.</summary>
     public async Task SpeakCrewAsync(string text, bool firstOfficer, bool german, CancellationToken request)
@@ -419,7 +476,9 @@ internal sealed class RadioDesk : UserControl
 
     private void UpdatePhase()
     {
-        string message = session.NextAirborneCall switch
+        string message = session.AltitudeReadback is { } pending
+            ? $"Höhenfreigabe zurücklesen · {pending}"
+            : session.NextAirborneCall switch
         {
             CopilotAction.CenterContact => "Nächster Funkschritt: Streckenflugstelle kontaktieren",
             CopilotAction.DepartureContact => "Nächster Funkschritt: Abflug und Höhe melden",
@@ -427,6 +486,8 @@ internal sealed class RadioDesk : UserControl
             CopilotAction.Approach => "Nächster Funkschritt: beim Anfluglotsen melden",
             CopilotAction.Landing => "Nächster Funkschritt: bei Pistensicht den Endanflug melden",
             CopilotAction.PositionReport => "Nächster Funkschritt: bei Bedarf Position und Höhe melden",
+            _ when activeOperations.Contains(CopilotAction.Takeoff) => "Am Rollhalt · Startbereitschaft manuell melden",
+            _ when activeOperations.Contains(CopilotAction.HoldingShort) => "Am Rollhalt · Position manuell bestätigen",
             _ when session.Airborne && !hasPlan => "Flugplan übernehmen, um den Streckenfunk zu starten",
             _ => session.Phase switch
             {
@@ -438,8 +499,15 @@ internal sealed class RadioDesk : UserControl
         };
         if (phase.Text != message) phase.Text = message;
     }
+    private readonly List<CompanionMessage> history = [];
+
+    /// <summary>Die letzten Funkmeldungen für den zweiten Bildschirm.</summary>
+    public IReadOnlyList<CompanionMessage> RecentMessages => history.Skip(Math.Max(0, history.Count - 30)).ToList();
+
     private void Append(string sender, string message, Color color)
     {
+        history.Add(new CompanionMessage(DateTime.Now.ToString("HH:mm:ss"), sender, message));
+        if (history.Count > 60) history.RemoveRange(0, history.Count - 60);
         log.SelectionStart = log.TextLength;
         log.SelectionColor = color;
         log.AppendText($"{DateTime.Now:HH:mm:ss}   {sender}\r\n");

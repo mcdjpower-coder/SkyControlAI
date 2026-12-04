@@ -6,7 +6,7 @@ public sealed record AudioDevicePreference(string Id, string Name);
 public sealed record UserPreferences(string SimBriefAlias = "", AudioDevicePreference? Microphone = null,
     AudioDevicePreference? Speaker = null, bool PttEnabled = false, bool RadioAudio = true, bool AutoReadback = true,
     int ControllerSpeaker = 9, int CopilotSpeaker = 1, bool RadioFilter = false,
-    int ControllerVolume = 100, int CopilotVolume = 100, int TourVolume = 100, bool CrewEnabled = true, bool CrewEnglish = false, bool AutoCopilot = false);
+    int ControllerVolume = 100, int CopilotVolume = 100, int TourVolume = 100, bool CrewEnabled = true, bool CrewEnglish = false, bool AutoCopilot = true, bool AtcInitiative = true, bool CockpitCallouts = true, bool TrafficAdvisories = true, bool CompanionEnabled = false);
 
 public sealed class PreferencesStore
 {

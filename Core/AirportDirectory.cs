@@ -3,7 +3,7 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace SkyControl;
 
-public sealed record Airport(string Code, string Name, double Latitude, double Longitude, double ElevationFeet = 0);
+public sealed record Airport(string Code, string Name, double Latitude, double Longitude, double ElevationFeet = 0, string Type = "");
 public sealed record RunwayEnd(string Designator, double Latitude, double Longitude, double Heading, int LengthFeet);
 
 public sealed class AirportDirectory
@@ -24,7 +24,7 @@ public sealed class AirportDirectory
                 !Number(row, airportColumns, "latitude_deg", out double lat) ||
                 !Number(row, airportColumns, "longitude_deg", out double lon)) continue;
             Number(row, airportColumns, "elevation_ft", out double elevation);
-            airports[code] = new Airport(code, Value(row, airportColumns, "name"), lat, lon, elevation);
+            airports[code] = new Airport(code, Value(row, airportColumns, "name"), lat, lon, elevation, Value(row, airportColumns, "type"));
         }
 
         using var runwayFile = Parser(Path.Combine(directory, "runways.csv"));
@@ -51,9 +51,21 @@ public sealed class AirportDirectory
         }
     }
 
+    public IEnumerable<Airport> MapAirports => airports.Values;
     public Airport? Find(string code) => airports.GetValueOrDefault(code);
     public IReadOnlyList<RunwayEnd> Runways(string code) =>
         runways.TryGetValue(code, out var ends) ? ends : [];
+
+    public RunwayEnd? ResolveMappedRunway(string airport, string designator)
+    {
+        var ends = Runways(airport);
+        var exact = ends.FirstOrDefault(end => end.Designator == designator);
+        if (exact is not null || designator.Length != 2) return exact;
+
+        // A runway number without a side can only be drawn when the data has one matching end.
+        var matches = ends.Where(end => end.Designator.StartsWith(designator, StringComparison.Ordinal)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 
     public RunwayEnd? Recommend(string code, double windFrom, double windKt) => Runways(code)
         .OrderByDescending(end => windKt < 3 ? 0 : Math.Round(windKt * Math.Cos((windFrom - end.Heading) * Math.PI / 180), 1))

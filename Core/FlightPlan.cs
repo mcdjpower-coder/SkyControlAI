@@ -14,12 +14,13 @@ public sealed class FlightPlan
     public string Arrival { get; }
     public string Callsign { get; }
     public string Route { get; }
+    public int? CruiseAltitudeFeet { get; }
     public string? DepartureRunway { get; }
     public string? ArrivalRunway { get; }
     public IReadOnlyList<RouteFix> Fixes { get; }
 
     public FlightPlan(string departure, string arrival, string callsign, string route,
-        string? departureRunway = null, string? arrivalRunway = null, IReadOnlyList<RouteFix>? fixes = null)
+        string? departureRunway = null, string? arrivalRunway = null, IReadOnlyList<RouteFix>? fixes = null, int? cruiseAltitudeFeet = null)
     {
         Departure = NormalizeAirport(departure);
         Arrival = NormalizeAirport(arrival);
@@ -27,6 +28,7 @@ public sealed class FlightPlan
         if (!Regex.IsMatch(Callsign, "^[A-Z0-9-]{2,12}$"))
             throw new FormatException("Das Rufzeichen muss 2 bis 12 Buchstaben, Ziffern oder Bindestriche enthalten.");
         Route = route.Trim();
+        CruiseAltitudeFeet = cruiseAltitudeFeet is >= 1000 and <= 60000 ? cruiseAltitudeFeet : null;
         Fixes = fixes?.ToArray() ?? [];
         DepartureRunway = NormalizeRunway(departureRunway) ?? RunwayInRoute(Route, Departure);
         ArrivalRunway = NormalizeRunway(arrivalRunway) ?? RunwayInRoute(Route, Arrival, useLast: true);
@@ -109,11 +111,13 @@ string departure = Field("origin", "icao_code").Trim().ToUpperInvariant();
             fixes.Add(new RouteFix(ident, lat, lon));
         }
         return new FlightPlan(departure, arrival, callsign, string.IsNullOrWhiteSpace(route) ? ifps : route,
-            PlannedRunway("origin", departure, false), PlannedRunway("destination", arrival, true), fixes);
+            PlannedRunway("origin", departure, false), PlannedRunway("destination", arrival, true), fixes,
+            int.TryParse(Field("general", "initial_altitude"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int cruise) ? cruise : null);
     }
 }
 
-public sealed record AircraftMotion(bool OnGround, double GroundSpeedKt, double HeadingTrue, double WindFrom, double WindKt, double? PressureAltitudeFeet = null);
+public sealed record AircraftMotion(bool OnGround, double GroundSpeedKt, double HeadingTrue, double WindFrom, double WindKt, double? PressureAltitudeFeet = null,
+    double? VerticalSpeedFpm = null, double? HeightAboveGroundFeet = null, double? IndicatedAirspeedKt = null);
 
 public sealed record AircraftPosition(double Latitude, double Longitude, double AltitudeFeet, AircraftMotion? Motion = null)
 {
@@ -132,7 +136,7 @@ public sealed record AircraftPosition(double Latitude, double Longitude, double 
             BinaryPrimitives.ReadInt32LittleEndian(packet[12..]) != request ||
             BinaryPrimitives.ReadInt32LittleEndian(packet[20..]) != definition ||
             BinaryPrimitives.ReadInt32LittleEndian(packet[24..]) != 0 ||
-            BinaryPrimitives.ReadInt32LittleEndian(packet[36..]) is not (3 or 8 or 9))
+            BinaryPrimitives.ReadInt32LittleEndian(packet[36..]) is not (3 or 8 or 9 or 11 or 12))
             return null;
         double latitude = BinaryPrimitives.ReadDoubleLittleEndian(packet[40..]);
         double longitude = BinaryPrimitives.ReadDoubleLittleEndian(packet[48..]);
@@ -150,14 +154,29 @@ public sealed record AircraftPosition(double Latitude, double Longitude, double 
             if (!double.IsFinite(onGround) || !double.IsFinite(speed) || !double.IsFinite(heading) ||
                 !double.IsFinite(windFrom) || !double.IsFinite(windKt)) return null;
             double? pressureAltitude = null;
-            if (count == 9)
+            if (count >= 9)
             {
                 if (BinaryPrimitives.ReadUInt32LittleEndian(packet) < 112) return null;
                 double meters = BinaryPrimitives.ReadDoubleLittleEndian(packet[104..]);
                 if (double.IsFinite(meters)) pressureAltitude = meters / 0.3048;
             }
+            double? verticalSpeed = null, height = null, indicatedSpeed = null;
+            if (count >= 11)
+            {
+                if (BinaryPrimitives.ReadUInt32LittleEndian(packet) < 128) return null;
+                double fps = BinaryPrimitives.ReadDoubleLittleEndian(packet[112..]);
+                double agl = BinaryPrimitives.ReadDoubleLittleEndian(packet[120..]);
+                if (double.IsFinite(fps) && Math.Abs(fps) < 1000) verticalSpeed = fps * 60;
+                if (double.IsFinite(agl) && agl >= 0) height = agl;
+                if (count == 12)
+                {
+                    if (BinaryPrimitives.ReadUInt32LittleEndian(packet) < 136) return null;
+                    double ias = BinaryPrimitives.ReadDoubleLittleEndian(packet[128..]);
+                    if (double.IsFinite(ias) && ias >= 0) indicatedSpeed = ias;
+                }
+            }
             motion = new AircraftMotion(onGround != 0, Math.Abs(speed), NormalizeHeading(heading),
-                NormalizeHeading(windFrom), Math.Abs(windKt), pressureAltitude);
+                NormalizeHeading(windFrom), Math.Abs(windKt), pressureAltitude, verticalSpeed, height, indicatedSpeed);
         }
         return double.IsFinite(latitude) && double.IsFinite(longitude) && double.IsFinite(altitude) &&
             Math.Abs(latitude) <= 90 && Math.Abs(longitude) <= 180
